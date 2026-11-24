@@ -66,7 +66,7 @@ class MockChatClient:
         model: str,
         provider: str,
         note_id: int,
-        generation_source: object,
+        surface: object,
         retry_count: int = 0,
         web_search: bool = False,
         reasoning_level: str = "off",
@@ -190,7 +190,7 @@ async def test_unsaved_notes_send_one_note_id_per_note(monkeypatch):
             field_lower="back",
             should_convert_to_html=False,
             strip_html=True,
-            generation_source="card_generation",
+            surface="editor_add",
         )
 
     first, again, other, saved = sent_note_ids
@@ -228,7 +228,7 @@ async def test_chat_preview_can_skip_web_search_image_embedding(monkeypatch):
         strip_html=True,
         should_embed_images=False,
         web_search=True,
-        generation_source="prompt_test",
+        surface="prompt_test",
     )
 
     assert response == "p-Define dog"
@@ -628,7 +628,11 @@ async def test_processor_1(name, note, prompts_map, expected, options, monkeypat
     )
 
     await p.process_note(
-        n, deck_id=1, overwrite_fields=overwrite_fields, target_field=target_field
+        n,
+        deck_id=1,
+        surface="editor_edit",
+        overwrite_fields=overwrite_fields,
+        target_field=target_field,
     )
 
     for k, v in expected.items():
@@ -876,7 +880,7 @@ async def test_process_note_updates_collection_on_main_thread(monkeypatch):
     monkeypatch.setattr(src.note_proccessor, "mw", mw)
     monkeypatch.setattr(src.note_proccessor, "run_on_main", lambda work: work())
 
-    await p.process_note(n, deck_id=1)
+    await p.process_note(n, deck_id=1, surface="editor_edit")
 
     assert mw.col.updated_notes == [n]
 
@@ -917,7 +921,9 @@ async def test_returns_if_updated(note, prompts_map, expected, monkeypatch):
         allow_empty_fields=False,
     )
 
-    res = await p.process_note(n, deck_id=1, overwrite_fields=False, target_field=None)
+    res = await p.process_note(
+        n, deck_id=1, surface="editor_edit", overwrite_fields=False, target_field=None
+    )
     assert res == expected
 
 
@@ -979,7 +985,7 @@ async def test_cancelled_batch_does_not_stop_background_generation(monkeypatch):
     # pending in Anki's progress state. Background work has no dialog of its
     # own, so neither the finished batch's cancel nor the pending request
     # applies to it.
-    did_update = await processor.process_note(n, deck_id=1)
+    did_update = await processor.process_note(n, deck_id=1, surface="editor_edit")
 
     assert did_update
     assert n["f2"] == p("1")
@@ -1002,7 +1008,10 @@ async def test_cycle_in_stored_fields_does_not_hang(target_field, monkeypatch):
     )
 
     await asyncio.wait_for(
-        processor.process_note(n, deck_id=1, target_field=target_field), timeout=2
+        processor.process_note(
+            n, deck_id=1, surface="editor_edit", target_field=target_field
+        ),
+        timeout=2,
     )
 
     assert n["f2"] == "" and n["f3"] == ""
@@ -1197,7 +1206,7 @@ async def test_free_plan_falls_back_to_auto_and_free_voices(monkeypatch, plan_ty
     )  # type: ignore
 
     await NoteProcessor(field_resolver=resolver, config=config).process_note(
-        note, deck_id=DECK_ID
+        note, deck_id=DECK_ID, surface="editor_edit"
     )
 
     (chat,) = providers.chat
@@ -1224,6 +1233,29 @@ async def test_free_plan_falls_back_to_auto_and_free_voices(monkeypatch, plan_ty
         }
         assert len(providers.image) == 1
         assert note["Audio"] and note["Picture"]
+    requests = providers.chat + providers.tts + providers.image
+    assert {request["surface"] for request in requests} == {"editor_edit"}
+
+
+@pytest.mark.parametrize(
+    ("surface", "source"),
+    [
+        ("editor_add", "card_generation"),
+        ("editor_edit", "card_generation"),
+        ("browser_batch", "card_generation"),
+        ("add_time", "card_generation"),
+        ("review_time", "card_generation"),
+        ("custom_field", "custom_field"),
+        ("prompt_test", "prompt_test"),
+    ],
+)
+def test_generation_extra_keeps_the_source_older_servers_read(surface, source):
+    from src.models.providers import generation_extra
+
+    assert generation_extra(surface) == {
+        "generation_source": source,
+        "surface": surface,
+    }
 
 
 def test_free_plan_batch_opens_upgrade_sheet_instead_of_generating(monkeypatch):

@@ -22,7 +22,8 @@ from typing import Any, Optional, cast
 from .api_client import api
 from .constants import CHAT_CLIENT_TIMEOUT_SEC
 from .logger import logger
-from .models import ChatModels, ChatProviders, ChatReasoningLevel, GenerationSource
+from .models import ChatModels, ChatProviders, ChatReasoningLevel, GenerationSurface
+from .models.providers import generation_extra
 
 
 class ChatProvider:
@@ -32,7 +33,7 @@ class ChatProvider:
         model: ChatModels,
         provider: ChatProviders,
         note_id: Optional[str],
-        generation_source: GenerationSource,
+        surface: GenerationSurface,
         web_search: bool = False,
         reasoning_level: ChatReasoningLevel = "off",
     ) -> str:
@@ -43,7 +44,7 @@ class ChatProvider:
             "web_search": web_search,
             "reasoning_level": reasoning_level,
         }
-        args["extra"] = {"generation_source": generation_source}
+        args["extra"] = generation_extra(surface)
 
         response = await api.get_api_response(
             path="chat",

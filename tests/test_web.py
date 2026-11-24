@@ -1139,7 +1139,7 @@ async def test_text_prompt_service_refetches_card_and_runs_without_writing(monke
     assert result["text"] == "A domesticated canine"
     assert get_chat_response.call_args.kwargs["note"] is note
     assert get_chat_response.call_args.kwargs["deck_id"] == 7
-    assert get_chat_response.call_args.kwargs["generation_source"] == "prompt_test"
+    assert get_chat_response.call_args.kwargs["surface"] == "prompt_test"
     assert get_chat_response.call_args.kwargs["should_convert_to_html"] is False
     assert get_chat_response.call_args.kwargs["should_embed_images"] is False
 

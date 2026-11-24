@@ -21,7 +21,8 @@ from typing import Any, Optional, TypedDict
 
 from .api_client import api
 from .constants import IMAGE_PROVIDER_TIMEOUT_SEC
-from .models import GenerationSource, ImageModels, ImageProviders
+from .models import GenerationSurface, ImageModels, ImageProviders
+from .models.providers import generation_extra
 
 
 class ImageResponse(TypedDict):
@@ -36,14 +37,14 @@ class ImageProvider:
         model: ImageModels,
         provider: ImageProviders,
         note_id: Optional[str],
-        generation_source: GenerationSource,
+        surface: GenerationSurface,
     ) -> ImageResponse:
         args: dict[str, Any] = {
             "provider": provider,
             "model": model,
             "prompt": prompt,
         }
-        args["extra"] = {"generation_source": generation_source}
+        args["extra"] = generation_extra(surface)
 
         response = await api.get_api_response(
             path="image",

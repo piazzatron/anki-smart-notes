@@ -52,6 +52,7 @@ from .generation_access import (
     refresh_account_if_trial_ended,
 )
 from .logger import logger
+from .models import GenerationSurface
 from .nodes import FieldNode
 from .sentry import run_async_in_background_with_sentry
 from .services.smart_field_service import smart_field_service
@@ -301,6 +302,7 @@ class NoteProcessor:
                     note,
                     overwrite_fields=overwrite_fields,
                     deck_id=did_map[note.id],
+                    surface="browser_batch",
                     cancel=cancel,
                 )
             )
@@ -357,6 +359,9 @@ class NoteProcessor:
 
         cancel = threading.Event() if show_progress else None
         note = card.note()
+        # Only the editor processes a single card: a note that isn't saved yet is
+        # in the Add dialog.
+        surface: GenerationSurface = "editor_edit" if note.id else "editor_add"
 
         def wrapped_on_success(updated: bool) -> None:
             on_success(updated)
@@ -374,6 +379,7 @@ class NoteProcessor:
                 note,
                 overwrite_fields=overwrite_fields,
                 deck_id=card.did,
+                surface=surface,
                 target_field=target_field,
                 on_field_update=on_field_update,
                 show_progress=show_progress,
@@ -392,6 +398,7 @@ class NoteProcessor:
         self,
         note: Note,
         deck_id: DeckId,
+        surface: GenerationSurface,
         overwrite_fields: bool = False,
         target_field: Optional[str] = None,
         on_field_update: Optional[Callable[[], None]] = None,
@@ -451,6 +458,7 @@ class NoteProcessor:
                     node.field: self._process_node(
                         node,
                         note,
+                        surface,
                         show_error_message_box=node.is_target,
                     )
                     for node in next_batch
@@ -595,7 +603,11 @@ class NoteProcessor:
         return ensure_generation_available()
 
     async def _process_node(
-        self, node: FieldNode, note: Note, show_error_message_box: bool
+        self,
+        node: FieldNode,
+        note: Note,
+        surface: GenerationSurface,
+        show_error_message_box: bool,
     ) -> Optional[str]:
         if node.abort:
             logger.debug(f"Skipping field {node.field}")
@@ -624,7 +636,7 @@ class NoteProcessor:
             return value
 
         new_value = await self.field_resolver.resolve(
-            node, note, show_error_message_box
+            node, note, surface, show_error_message_box
         )
         if new_value:
             node.did_update = True

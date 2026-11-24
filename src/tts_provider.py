@@ -21,7 +21,8 @@ from typing import Any, Optional
 
 from .api_client import api
 from .constants import TTS_PROVIDER_TIMEOUT_SEC
-from .models import GenerationSource, TTSModels, TTSProviders
+from .models import GenerationSurface, TTSModels, TTSProviders
+from .models.providers import generation_extra
 
 
 class TTSProvider:
@@ -31,7 +32,7 @@ class TTSProvider:
         model: TTSModels,
         provider: TTSProviders,
         voice: str,
-        generation_source: GenerationSource,
+        surface: GenerationSurface,
         note_id: Optional[str] = None,
     ) -> bytes:
         args: dict[str, Any] = {
@@ -41,7 +42,7 @@ class TTSProvider:
             "voice": voice,
             "stripHtml": True,
         }
-        args["extra"] = {"generation_source": generation_source}
+        args["extra"] = generation_extra(surface)
 
         response = await api.get_api_response(
             path="tts",

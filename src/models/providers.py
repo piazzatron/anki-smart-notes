@@ -22,8 +22,31 @@ from typing import Literal, TypedDict, Union
 GenerationSource = Literal["card_generation", "prompt_test", "custom_field"]
 
 
+# Where in Anki a generation runs: the editor in the Add dialog or on a saved note,
+# Generate in the Browser, when notes are added, during review, the editor's custom
+# prompt, or the field editor's prompt tester.
+GenerationSurface = Literal[
+    "editor_add",
+    "editor_edit",
+    "browser_batch",
+    "add_time",
+    "review_time",
+    "custom_field",
+    "prompt_test",
+]
+
+
 class GenerationExtra(TypedDict):
     generation_source: GenerationSource
+    surface: GenerationSurface
+
+
+def generation_extra(surface: GenerationSurface) -> GenerationExtra:
+    """The request's `extra`. generation_source is derived from the surface and
+    still sent, since servers and analytics from before surface read it."""
+    if surface == "custom_field" or surface == "prompt_test":
+        return {"generation_source": surface, "surface": surface}
+    return {"generation_source": "card_generation", "surface": surface}
 
 
 TTSProviders = Literal["openai", "elevenLabs", "google", "azure", "voicevox"]

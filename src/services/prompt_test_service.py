@@ -166,7 +166,7 @@ async def run_text_prompt_test(context: TextPromptTestContext) -> dict[str, Any]
             note_id=None,
             web_search=settings.web_search_enabled,
             reasoning_level=settings.reasoning_level,
-            generation_source="prompt_test",
+            surface="prompt_test",
         )
     else:
         text = await field_resolver.get_chat_response(
@@ -182,7 +182,7 @@ async def run_text_prompt_test(context: TextPromptTestContext) -> dict[str, Any]
             web_search=settings.web_search_enabled,
             reasoning_level=settings.reasoning_level,
             show_error_box=False,
-            generation_source="prompt_test",
+            surface="prompt_test",
         )
     if not text:
         raise ValueError("No response received")
@@ -203,7 +203,7 @@ async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, An
             model=settings.model,
             provider=settings.provider,
             note_id=None,
-            generation_source="prompt_test",
+            surface="prompt_test",
         )
     else:
         response = await field_resolver.get_image_response(
@@ -213,7 +213,7 @@ async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, An
             provider=settings.provider,
             strip_html=settings.strip_html,
             show_error_box=False,
-            generation_source="prompt_test",
+            surface="prompt_test",
         )
     if not response:
         raise ValueError("No response received")
@@ -235,7 +235,7 @@ async def run_tts_prompt_test(context: TTSPromptTestContext) -> dict[str, str]:
             model=settings.model,
             provider=settings.provider,
             voice=settings.voice_id,
-            generation_source="prompt_test",
+            surface="prompt_test",
             note_id=None,
         )
     else:
@@ -246,7 +246,7 @@ async def run_tts_prompt_test(context: TTSPromptTestContext) -> dict[str, str]:
             provider=settings.provider,
             voice=settings.voice_id,
             show_error_box=False,
-            generation_source="prompt_test",
+            surface="prompt_test",
         )
     if not audio:
         raise ValueError("No response received")

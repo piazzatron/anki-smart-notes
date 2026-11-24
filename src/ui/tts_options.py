@@ -434,7 +434,7 @@ class TTSOptions(QWidget):
                 model=model,
                 provider=provider,
                 voice=voice,
-                generation_source="prompt_test",
+                surface="prompt_test",
             )
             return resp
 

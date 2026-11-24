@@ -132,7 +132,10 @@ class AddTimeEvaluator:
 
         try:
             await self.processor.process_note(
-                card.note(), deck_id=card.did, overwrite_fields=False
+                card.note(),
+                deck_id=card.did,
+                surface="add_time",
+                overwrite_fields=False,
             )
         except OutOfCreditsError:
             raise

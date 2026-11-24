@@ -220,7 +220,10 @@ class ReviewTimeEvaluator:
         did_change = False
         try:
             did_change = await self.processor.process_note(
-                card.note(), deck_id=card.did, overwrite_fields=False
+                card.note(),
+                deck_id=card.did,
+                surface="review_time",
+                overwrite_fields=False,
             )
         except OutOfCreditsError:
             if self.is_stopped:

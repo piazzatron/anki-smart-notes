@@ -42,7 +42,7 @@ from .models import (
     ChatProviders,
     ChatReasoningLevel,
     ElevenVoices,
-    GenerationSource,
+    GenerationSurface,
     ImageModels,
     ImageProviders,
     OpenAIVoices,
@@ -80,7 +80,11 @@ class FieldResolver:
         self.image_provider = image_provider
 
     async def resolve(
-        self, node: FieldNode, note: Note, show_error_box: bool = False
+        self,
+        node: FieldNode,
+        note: Note,
+        surface: GenerationSurface,
+        show_error_box: bool = False,
     ) -> Optional[str]:
         # Only show error box if we're running on the target node
         input = node.input
@@ -142,7 +146,7 @@ class FieldResolver:
                 voice=cast(Union[OpenAIVoices, ElevenVoices], voice.voice_id),
                 provider=voice.provider,
                 show_error_box=show_error_box,
-                generation_source="card_generation",
+                surface=surface,
             )
 
             if not tts_response:
@@ -170,7 +174,7 @@ class FieldResolver:
                 web_search=settings.web_search_enabled,
                 reasoning_level=settings.reasoning_level,
                 show_error_box=show_error_box,
-                generation_source="card_generation",
+                surface=surface,
             )
 
         elif field_type == "image":
@@ -192,7 +196,7 @@ class FieldResolver:
                 provider=settings.provider,
                 strip_html=settings.strip_html,
                 show_error_box=show_error_box,
-                generation_source="card_generation",
+                surface=surface,
             )
             if not image_response:
                 return None
@@ -214,7 +218,7 @@ class FieldResolver:
         field_lower: str,
         should_convert_to_html: bool,
         strip_html: bool,
-        generation_source: GenerationSource,
+        surface: GenerationSurface,
         web_search: bool = False,
         reasoning_level: ChatReasoningLevel = "off",
         show_error_box: bool = True,
@@ -240,7 +244,7 @@ class FieldResolver:
                 note_id=_server_note_id(note),
                 web_search=web_search,
                 reasoning_level=reasoning_level,
-                generation_source=generation_source,
+                surface=surface,
             )
         elif has_legacy_openai_access():
             logger.debug("On legacy path....")
@@ -276,7 +280,7 @@ class FieldResolver:
         model: TTSModels,
         provider: TTSProviders,
         voice: str,
-        generation_source: GenerationSource,
+        surface: GenerationSurface,
         show_error_box: bool = True,
     ) -> Optional[bytes]:
         # The server strips HTML from TTS input itself, before it bills.
@@ -297,7 +301,7 @@ class FieldResolver:
             provider=provider,
             voice=voice,
             note_id=_server_note_id(note),
-            generation_source=generation_source,
+            surface=surface,
         )
 
     async def get_image_response(
@@ -307,7 +311,7 @@ class FieldResolver:
         model: ImageModels,
         provider: ImageProviders,
         strip_html: bool,
-        generation_source: GenerationSource,
+        surface: GenerationSurface,
         show_error_box: bool = True,
     ) -> Optional[ImageResponse]:
         if not is_capacity_remaining():
@@ -324,7 +328,7 @@ class FieldResolver:
             model=model,
             provider=provider,
             note_id=_server_note_id(note),
-            generation_source=generation_source,
+            surface=surface,
         )
 
 

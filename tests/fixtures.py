@@ -202,6 +202,7 @@ class MockProcessor:
         self,
         note: Any,
         deck_id: int,
+        surface: str,
         overwrite_fields: bool = False,
     ) -> bool:
         self.processed_cards.append(deck_id)
