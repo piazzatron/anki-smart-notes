@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from attr import dataclass
 
@@ -26,6 +26,9 @@ from .models.smart_fields import (
     ImageSmartFieldSettings,
     SmartField,
 )
+
+if TYPE_CHECKING:
+    from .generation_events import SkipReason
 
 # Had to put this in a separate field to resolve circular import btwn processor + field_resolver
 
@@ -46,6 +49,8 @@ class FieldNode:
     regenerate_on_input_update: bool = False
     input_updated: bool = False
     did_update: bool = False
+    # Why the resolver generated nothing without a request, if it knows
+    skip_reason: Optional["SkipReason"] = None
 
     abort = False
 

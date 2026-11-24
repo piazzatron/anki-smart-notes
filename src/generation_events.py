@@ -1,0 +1,216 @@
+"""
+Copyright (C) 2024 Michael Piazza
+
+This file is part of Smart Notes.
+
+Smart Notes is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Smart Notes is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
+"""
+
+import asyncio
+import time
+import weakref
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Literal, Optional
+
+import aiohttp
+from anki.notes import Note
+from aqt.qt import QEvent, QObject
+
+from .models import GenerationSurface
+from .telemetry import track_event
+from .utils import run_on_main
+
+# Why a generation the user started produced nothing without asking the server
+SkipReason = Literal[
+    "inputs_empty",
+    "target_filled",
+    "no_smart_fields",
+    "free_plan_lock",
+    "trial_ended",
+    "locked_app",
+]
+# Why a generation never got an answer from the server
+FailReason = Literal["network", "timeout"]
+
+
+def editor_surface(note: Note) -> GenerationSurface:
+    """The editor generates into the Add dialog's unsaved note or a saved one."""
+    return "editor_edit" if note.id else "editor_add"
+
+
+def track_skipped(
+    reason: SkipReason, surface: GenerationSurface, count: int = 1
+) -> None:
+    """Sends generation_skipped: `count` fields in the editor, or notes in a batch."""
+    properties = {"reason": reason, "surface": surface, "count": count}
+    run_on_main(lambda: track_event("generation_skipped", properties))
+
+
+def failure_reason(error: BaseException) -> Optional[FailReason]:
+    """Network or timeout for an error that never got the server's answer."""
+    # aiohttp's timeouts are connection errors too, so check timeouts first.
+    if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    if isinstance(error, (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError)):
+        return "network"
+    return None
+
+
+def track_failed(
+    reason: FailReason, surface: GenerationSurface, count: int = 1
+) -> None:
+    """Sends generation_failed_client, with the reason only, never the error."""
+    properties = {"reason": reason, "surface": surface, "count": count}
+    run_on_main(lambda: track_event("generation_failed_client", properties))
+
+
+def track_reason_counts(
+    event: Literal["skipped", "failed"],
+    reasons: Iterable[Any],
+    surface: GenerationSurface,
+) -> None:
+    """One event per reason with how many notes had it, so a batch of 500 skipped
+    notes is one event."""
+    counts: dict[Any, int] = {}
+    for reason in reasons:
+        counts[reason] = counts.get(reason, 0) + 1
+    track = track_skipped if event == "skipped" else track_failed
+    for reason, count in counts.items():
+        track(reason, surface, count)
+
+
+@dataclass
+class _EditorSession:
+    """Generations shown in one classic editor on one note."""
+
+    editor: Any  # weakref.ref to the editor
+    note: Any  # weakref.ref to the note, which tells a saved Add-dialog note
+    note_id: int  # 0 in the Add dialog, whose reloads keep the same note object
+    surface: GenerationSurface
+    generated: dict[str, str] = field(default_factory=dict)
+    # The run whose callbacks are coming in: one generation shows its note once
+    # per field, with the same original values
+    run: Optional[list[str]] = None
+    generated_at: float = 0.0
+    regenerated: bool = False
+    edited: bool = False
+
+
+_sessions: dict[int, _EditorSession] = {}
+
+
+def _shows(editor: Any, session: _EditorSession) -> bool:
+    shown = getattr(editor, "note", None)
+    return shown is not None and (
+        shown is session.note() or bool(session.note_id and shown.id == session.note_id)
+    )
+
+
+def record_editor_generation(
+    editor: Any, note: Note, original_fields: list[str]
+) -> None:
+    """Notes a generation the classic editor now shows. A field generated again
+    in the same session makes it `regenerated`."""
+    changed = {
+        name: note[name]
+        for name, before in zip(note.keys(), original_fields)  # noqa: SIM118
+        if note[name] != before
+    }
+    if not changed:
+        return
+
+    key = id(editor)
+    session = _sessions.get(key)
+    if session and not _shows(editor, session):
+        end_editor_session(key)
+        session = None
+    if session is None:
+        session = _EditorSession(
+            editor=weakref.ref(editor),
+            note=weakref.ref(note),
+            note_id=note.id,
+            surface=editor_surface(note),
+        )
+        _sessions[key] = session
+
+    if session.run is not original_fields and session.generated.keys() & changed:
+        session.regenerated = True
+    session.run = original_fields
+    session.note = weakref.ref(note)
+    session.generated.update(changed)
+    session.generated_at = time.monotonic()
+
+
+def on_typing(note: Note) -> None:
+    """The user typed in a field: a generated one makes the session `edited`."""
+    for session in _sessions.values():
+        editor = session.editor()
+        index = getattr(editor, "currentField", None)
+        if editor is None or index is None or editor.note is not note:
+            continue
+        if note.keys()[index] in session.generated:  # noqa: SIM118
+            session.edited = True
+
+
+def on_editor_did_load_note(editor: Any) -> None:
+    """The editor moved to another note (after Add, the Add dialog's next one)."""
+    session = _sessions.get(id(editor))
+    if session and not _shows(editor, session):
+        end_editor_session(id(editor))
+
+
+def end_editor_session(editor_key: int) -> None:
+    """Sends generation_outcome for the session of the editor with this id(), if
+    it has one."""
+    session = _sessions.pop(editor_key, None)
+    if not session:
+        return
+    note = session.note()
+    if session.surface == "editor_add" and not (note and note.id):
+        outcome = "discarded"
+    elif session.regenerated:
+        outcome = "regenerated"
+    elif session.edited:
+        outcome = "edited"
+    else:
+        outcome = "kept"
+    track_event(
+        "generation_outcome",
+        {
+            "outcome": outcome,
+            "surface": session.surface,
+            "seconds": round(time.monotonic() - session.generated_at, 1),
+        },
+    )
+
+
+class _EditorHideWatcher(QObject):
+    """Ends the editor's session when Anki hides it: closing the Add or Edit
+    dialog or the Browser clears the editor's note, which hides it."""
+
+    def __init__(self, editor: Any) -> None:
+        super().__init__(editor.widget)
+        self.editor_key = id(editor)
+
+    def eventFilter(self, a0: Optional[QObject], a1: Optional[QEvent]) -> bool:  # noqa: N802
+        # A minimized window's hide is the window system's, not Anki's.
+        if a1 and a1.type() == QEvent.Type.Hide and not a1.spontaneous():
+            end_editor_session(self.editor_key)
+        return False
+
+
+def watch_editor(editor: Any) -> None:
+    """Sends a generation's outcome when its editor closes."""
+    editor.widget.installEventFilter(_EditorHideWatcher(editor))

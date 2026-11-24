@@ -18,10 +18,14 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import asyncio
+import time
 from typing import Any, Literal, Optional
 
 import aiohttp
 from aiohttp import ClientResponse
+from anki import lang
+from anki.buildinfo import version as anki_version
+from aqt.qt import QTimeZone
 
 from .config import config, get_install_id
 from .constants import get_server_url
@@ -58,10 +62,23 @@ class DailyCardLimitError(UserDisplayableError):
 # The `code` the server puts on its 429 for the daily note cap.
 DAILY_CARD_LIMIT_CODE = "daily_card_limit"
 
+
 # The user's connection failing, timing out, or cutting off a response body
 # mid-download (ClientPayloadError). Expected, so it is shown or counted as a
 # failure but never reported to Sentry. Older Anki runtimes have a distinct
 # asyncio.TimeoutError.
+def _place_headers() -> dict[str, str]:
+    """Where and on what the add-on runs, for the server's plugin_active: a VPN
+    hides the country, and the web window only knows its UI language."""
+    offset = time.strftime("%z")
+    return {
+        "x-sn-timezone": QTimeZone.systemTimeZoneId().data().decode()
+        or f"{offset[:3]}:{offset[3:]}",
+        "x-sn-anki-version": anki_version,
+        "x-sn-anki-locale": lang.current_lang,
+    }
+
+
 NETWORK_ERRORS = (
     TimeoutError,
     asyncio.TimeoutError,
@@ -127,6 +144,7 @@ class APIClient:
 
         if note_id is not None:
             headers["Note-ID"] = note_id
+        headers.update(_place_headers())
 
         async with (
             aiohttp.ClientSession() as session,

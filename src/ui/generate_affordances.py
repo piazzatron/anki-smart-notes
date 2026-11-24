@@ -58,6 +58,7 @@ from aqt.theme import theme_manager
 
 from .. import addon_files
 from ..dag import generate_fields_dag
+from ..generation_events import record_editor_generation
 from ..logger import logger
 from ..models.smart_fields import SmartField, TTSSmartFieldSettings
 from ..prompt_fields import get_prompt_fields
@@ -980,6 +981,7 @@ def show_generated_note(
         # browser's previewer swaps the card's cached note for a fresh copy.
         e.note = note
         e.loadNote()
+        record_editor_generation(e, note, original_fields)
 
     parent = e.parentWindow
     if isinstance(parent, Browser):

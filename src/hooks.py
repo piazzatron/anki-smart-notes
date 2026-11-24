@@ -46,6 +46,12 @@ from .decks import deck_id_to_name_map
 from .event_bus import event_bus
 from .feature_flags import refresh_feature_flags
 from .generation_access import ensure_generation_available
+from .generation_events import (
+    editor_surface,
+    on_editor_did_load_note,
+    on_typing,
+    watch_editor,
+)
 from .logger import cleanup_logger, logger
 from .note_proccessor import BatchResult, NoteProcessor
 from .review_time_evaluator import ReviewTimeEvaluator
@@ -124,6 +130,7 @@ def on_editor_did_init_shortcuts(
 
 @_with_processor  # type: ignore
 def on_editor_did_init(processor: NoteProcessor, e: editor.Editor) -> None:
+    watch_editor(e)
     add_dialog_banner(
         e,
         lambda overwrite_fields: _generate_editor_note(processor, e, overwrite_fields),
@@ -142,7 +149,11 @@ def _generate_editor_note(
     @with_sentry
     def generate(card: Card) -> None:
         # The shortcut outlives the hook call that added it.
-        if not mw or addon_files.changing or not ensure_generation_available():
+        if (
+            not mw
+            or addon_files.changing
+            or not ensure_generation_available(editor_surface(card.note()))
+        ):
             set_editor_busy(e, False)
             return
 
@@ -245,7 +256,7 @@ def _generate_editor_field(
             not mw
             or addon_files.changing
             or field_index >= len(field_names)
-            or not ensure_generation_available()
+            or not ensure_generation_available(editor_surface(note))
         ):
             set_editor_busy(e, False)
             return
@@ -313,7 +324,7 @@ def on_browser_will_show(processor: NoteProcessor, b: browser.Browser) -> None: 
     @with_sentry
     def generate(overwrite_fields: bool) -> None:
         track_click("browser.regenerate" if overwrite_fields else "browser.generate")
-        if addon_files.changing or not ensure_generation_available():
+        if addon_files.changing or not ensure_generation_available("browser_batch"):
             return
         processor.process_cards_with_progress(
             b.selected_cards(),
@@ -347,7 +358,7 @@ def on_browser_context(processor: NoteProcessor, browser: browser.Browser, menu:
 
     def wrapped():
         track_click("browser.context_generate")
-        if not ensure_generation_available():
+        if not ensure_generation_available("browser_batch"):
             return
 
         processor.process_cards_with_progress(
@@ -539,7 +550,7 @@ def add_deck_option(
 
     def wrapped():
         track_click("browser.sidebar_generate")
-        if not ensure_generation_available():
+        if not ensure_generation_available("browser_batch"):
             return
         processor.process_cards_with_progress(
             cards,
@@ -669,6 +680,8 @@ def setup_hooks(processor: NoteProcessor):
     gui_hooks.operation_did_execute.append(on_banner_operation_did_execute)
     gui_hooks.operation_did_execute.append(on_operation_did_execute)
     gui_hooks.editor_did_load_note.append(refresh_editor)
+    gui_hooks.editor_did_load_note.append(on_editor_did_load_note)
+    gui_hooks.editor_did_fire_typing_timer.append(on_typing)
     gui_hooks.editor_did_init.append(on_editor_did_init(processor))
     # Not in every supported Anki.
     if hasattr(gui_hooks, "add_cards_did_change_deck"):

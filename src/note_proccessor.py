@@ -51,6 +51,14 @@ from .generation_access import (
     refresh_account_after_generation_rejected,
     refresh_account_if_trial_ended,
 )
+from .generation_events import (
+    SkipReason,
+    editor_surface,
+    failure_reason,
+    track_failed,
+    track_reason_counts,
+    track_skipped,
+)
 from .logger import logger
 from .models import GenerationSurface
 from .nodes import FieldNode
@@ -130,7 +138,7 @@ class NoteProcessor:
             logger.info("A batch is already in progress.")
             return
 
-        if not ensure_paid_feature_available("batch"):
+        if not ensure_paid_feature_available("batch", "browser_batch"):
             return
 
         bump_usage_counter()
@@ -144,10 +152,19 @@ class NoteProcessor:
 
         self.batch_in_progress = True
         cancel = threading.Event()
+        # Each skipped note's reasons and each failed note's network reason, sent
+        # as one event per reason when the batch ends
+        skip_reasons: list[SkipReason] = []
+        fail_reasons: list[str] = []
+
+        def track_outcomes() -> None:
+            track_reason_counts("skipped", skip_reasons, "browser_batch")
+            track_reason_counts("failed", fail_reasons, "browser_batch")
 
         def wrapped_on_success(res: tuple[list[Note], list[Note], list[Note]]) -> None:
             updated, failed, skipped = res
             self.batch_in_progress = False
+            track_outcomes()
             if not mw or not mw.col:
                 return
             mw.col.update_notes(updated)
@@ -165,6 +182,7 @@ class NoteProcessor:
 
         def on_failure(e: Exception) -> None:
             self.batch_in_progress = False
+            track_outcomes()
             if isinstance(e, OutOfCreditsError):
                 refresh_account_after_generation_rejected()
             else:
@@ -230,6 +248,8 @@ class NoteProcessor:
                     overwrite_fields=overwrite_fields,
                     did_map=did_map,
                     cancel=cancel,
+                    skip_reasons=skip_reasons,
+                    fail_reasons=fail_reasons,
                 )
 
                 processed_count += len(batch)
@@ -269,8 +289,12 @@ class NoteProcessor:
         overwrite_fields: bool,
         did_map: dict[NoteId, DeckId],
         cancel: threading.Event,
+        skip_reasons: list[SkipReason],
+        fail_reasons: list[str],
     ) -> tuple[list[Note], list[Note], list[Note], bool]:
-        """Returns updated, failed, skipped notes and whether we hit out-of-credits"""
+        """Returns updated, failed, skipped notes and whether we hit out-of-credits.
+        Adds each skipped note's reasons to skip_reasons, and each note that never
+        got the server's answer to fail_reasons."""
         logger.debug(f"Processing {len(note_ids)} notes...")
         if not mw or not mw.col:
             logger.error("No mw!")
@@ -288,6 +312,7 @@ class NoteProcessor:
             if not smart_fields:
                 logger.debug("Error: no prompts found for note type")
                 skipped.append(note)
+                skip_reasons.append("no_smart_fields")
             else:
                 to_process.append(note)
         if not to_process:
@@ -296,7 +321,9 @@ class NoteProcessor:
 
         # Run them all in parallel
         tasks = []
+        note_skips: list[list[SkipReason]] = []
         for note in to_process:
+            note_skips.append([])
             tasks.append(
                 self.process_note(
                     note,
@@ -304,6 +331,7 @@ class NoteProcessor:
                     deck_id=did_map[note.id],
                     surface="browser_batch",
                     cancel=cancel,
+                    skipped=note_skips[-1],
                 )
             )
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -324,6 +352,9 @@ class NoteProcessor:
                     f"Expected error processing note {note_ids[i]}: {type(result).__name__}: {result}"
                 )
                 failed.append(note)
+                reason = failure_reason(result)
+                if reason:
+                    fail_reasons.append(reason)
             elif isinstance(result, Exception):
                 logger.error(
                     f"Error processing note {note_ids[i]}: {result}, {''.join(traceback.format_exception(type(result), result, result.__traceback__))}"
@@ -333,6 +364,7 @@ class NoteProcessor:
                 notes_to_update.append(note)
             else:
                 skipped.append(note)
+                skip_reasons.extend(set(note_skips[i]))
 
         logger.debug(
             f"Updated: {len(notes_to_update)}, Failed: {len(failed)}, Skipped: {len(skipped)}"
@@ -359,15 +391,22 @@ class NoteProcessor:
 
         cancel = threading.Event() if show_progress else None
         note = card.note()
-        # Only the editor processes a single card: a note that isn't saved yet is
-        # in the Add dialog.
-        surface: GenerationSurface = "editor_edit" if note.id else "editor_add"
+        # Only the editor processes a single card.
+        surface = editor_surface(note)
+        skipped: list[SkipReason] = []
 
         def wrapped_on_success(updated: bool) -> None:
+            # Generate fills only empty fields, so filled ones are no news here
+            for reason in skipped:
+                if reason != "target_filled":
+                    track_skipped(reason, surface)
             on_success(updated)
             refresh_account_if_trial_ended(open_screen=True)
 
         def wrapped_failure(e: Exception) -> None:
+            reason = failure_reason(e)
+            if reason:
+                track_failed(reason, surface)
             self._handle_single_card_failure(e)
             if on_failure:
                 on_failure(e)
@@ -384,6 +423,7 @@ class NoteProcessor:
                 on_field_update=on_field_update,
                 show_progress=show_progress,
                 cancel=cancel,
+                skipped=skipped,
             ),
             wrapped_on_success,
             wrapped_failure,
@@ -404,8 +444,12 @@ class NoteProcessor:
         on_field_update: Optional[Callable[[], None]] = None,
         show_progress: bool = False,
         cancel: Optional[threading.Event] = None,
+        skipped: Optional[list[SkipReason]] = None,
     ) -> bool:
-        """Process a single note, returns whether any fields were updated. Optionally can target specific fields. Caller responsible for handling any exceptions."""
+        """Process a single note, returns whether any fields were updated. Optionally can target specific fields. Caller responsible for handling any exceptions.
+        Adds why fields generated nothing without a request to `skipped`."""
+        if skipped is None:
+            skipped = []
 
         smart_fields = smart_field_service.get_smart_fields_for_note(
             get_note_type_id(note), deck_id, include_global=True
@@ -413,6 +457,7 @@ class NoteProcessor:
 
         if not smart_fields:
             logger.debug("no prompts found for note type")
+            skipped.append("no_smart_fields")
             return False
 
         # Topsort + parallel process the DAG
@@ -481,6 +526,8 @@ class NoteProcessor:
 
                 for field, response in zip(batch_tasks.keys(), responses):
                     node = dag[field]
+                    if node.skip_reason:
+                        skipped.append(node.skip_reason)
                     if response:
                         logger.debug(
                             f"Updating field {field} with response: {response}"
@@ -633,6 +680,7 @@ class NoteProcessor:
                 return value
         # Skip it if there's a value and we don't want to overwrite
         elif value and not (node.is_target or node.overwrite):
+            node.skip_reason = "target_filled"
             return value
 
         new_value = await self.field_resolver.resolve(

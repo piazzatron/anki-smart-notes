@@ -735,17 +735,25 @@ def test_process_cards_with_progress_noops_during_batch(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "error",
+    ("error", "fail_reason"),
     [
-        UserDisplayableError(
-            "This request is too long for Google TTS. Please try a different provider.",
-            status=400,
+        (
+            UserDisplayableError(
+                "This request is too long for Google TTS. Please try a different provider.",
+                status=400,
+            ),
+            None,
         ),
-        asyncio.TimeoutError(),
-        aiohttp.ClientOSError(10054, "connection forcibly closed by remote host"),
+        (asyncio.TimeoutError(), "timeout"),
+        (
+            aiohttp.ClientOSError(10054, "connection forcibly closed by remote host"),
+            "network",
+        ),
     ],
 )
-async def test_process_notes_batch_marks_expected_errors_as_failed(monkeypatch, error):
+async def test_process_notes_batch_marks_expected_errors_as_failed(
+    monkeypatch, error, fail_reason
+):
     import src.note_proccessor
     from src.note_proccessor import NoteProcessor
 
@@ -781,15 +789,20 @@ async def test_process_notes_batch_marks_expected_errors_as_failed(monkeypatch, 
     )
     monkeypatch.setattr(processor, "process_note", raise_error)
 
+    fail_reasons: list[str] = []
     updated, failed, skipped, out_of_credits = await processor._process_notes_batch(
         [1, 2],
         overwrite_fields=False,
         did_map={1: 1, 2: 1},
         cancel=threading.Event(),
+        skip_reasons=[],
+        fail_reasons=fail_reasons,
     )
 
     assert updated == []
     assert failed == [notes[1], notes[2]]
+    # Only errors that never got the server's answer count as client failures
+    assert fail_reasons == ([fail_reason] * 2 if fail_reason else [])
     assert skipped == []
     assert not out_of_credits
     assert error_logs == []
@@ -925,6 +938,42 @@ async def test_returns_if_updated(note, prompts_map, expected, monkeypatch):
         n, deck_id=1, surface="editor_edit", overwrite_fields=False, target_field=None
     )
     assert res == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "note, target_field, expected",
+    [
+        # Generate on a field whose inputs are all empty
+        ({"f1": "", "f2": ""}, "f2", ["inputs_empty"]),
+        ({"f1": "", "f2": ""}, None, ["inputs_empty"]),
+        ({"f1": "1", "f2": ""}, "f2", []),
+        # Generate fills only empty fields
+        ({"f1": "1", "f2": "dog"}, None, ["target_filled"]),
+    ],
+)
+async def test_reports_why_a_field_generated_nothing(
+    note, target_field, expected, monkeypatch
+):
+    n = MockNote(note, note_type=NOTE_TYPE_NAME)
+    p = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=n,
+        prompts_map={"f2": "{{f1}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+    skipped: list[str] = []
+
+    await p.process_note(
+        n,
+        deck_id=1,
+        surface="editor_edit",
+        target_field=target_field,
+        skipped=skipped,  # type: ignore[arg-type]
+    )
+
+    assert skipped == expected
 
 
 @pytest.mark.asyncio
@@ -1076,7 +1125,7 @@ async def test_editor_generation_saves_fields_despite_editor_reloads(
             shown_in_editor.append(dict(self.note._data))
 
     monkeypatch.setattr(src.hooks, "mw", MockMw())
-    monkeypatch.setattr(src.hooks, "ensure_generation_available", lambda: True)
+    monkeypatch.setattr(src.hooks, "ensure_generation_available", lambda _: True)
     monkeypatch.setattr(src.hooks, "track_click", lambda _: None)
     monkeypatch.setattr(src.note_proccessor, "mw", MockMw())
     monkeypatch.setattr(processor, "_assert_valid_app_mode", lambda: True)

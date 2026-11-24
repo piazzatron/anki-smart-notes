@@ -58,7 +58,7 @@ from .models.smart_fields import (
 )
 from .nodes import FieldNode
 from .open_ai_client import OpenAIClient, openai_provider
-from .prompt_helpers import interpolate_prompt
+from .prompt_helpers import get_empty_prompt_fields, interpolate_prompt
 from .tts_provider import TTSProvider, tts_provider
 from .utils.notes_utils import get_chained_ai_fields, get_note_type
 from .voice_catalog import get_voice_catalog, plan_voice
@@ -95,6 +95,7 @@ class FieldResolver:
         # rather than fail every note that has one.
         if field_type == "image" and is_free_plan():
             logger.debug(f"Skipping image field {node.field} on the free plan")
+            node.skip_reason = "free_plan_lock"
             return None
 
         if field_type == "tts":
@@ -103,6 +104,7 @@ class FieldResolver:
 
             if not is_capacity_remaining():
                 logger.debug("Skipping TTS field for locked app")
+                node.skip_reason = "locked_app"
                 return None
 
             # A plan that limits voices (the free plan) reads the field with an
@@ -119,6 +121,7 @@ class FieldResolver:
             )
             if voice is None:
                 logger.debug(f"Skipping TTS field {node.field}: voice not on plan")
+                node.skip_reason = "free_plan_lock"
                 return None
 
             if not mw or not mw.col:
@@ -137,6 +140,7 @@ class FieldResolver:
                     source_value = cast(Optional[str], value)
                     break
             if not source_value:
+                node.skip_reason = "inputs_empty"
                 return None
 
             tts_response = await self.get_tts_response(
@@ -162,6 +166,10 @@ class FieldResolver:
             if not isinstance(settings, ChatSmartFieldSettings):
                 raise Exception(f"Unexpected settings for chat field {node.field}")
 
+            if get_empty_prompt_fields(input, note, settings.strip_html):
+                node.skip_reason = "inputs_empty"
+                return None
+
             return await self.get_chat_response(
                 note=note,
                 deck_id=node.smart_field.deck_id,
@@ -180,6 +188,10 @@ class FieldResolver:
         elif field_type == "image":
             if not isinstance(settings, ImageSmartFieldSettings):
                 raise Exception(f"Unexpected settings for image field {node.field}")
+
+            if get_empty_prompt_fields(input, note, settings.strip_html):
+                node.skip_reason = "inputs_empty"
+                return None
 
             if not mw or not mw.col:
                 return None

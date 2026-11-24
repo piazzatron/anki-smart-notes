@@ -238,6 +238,7 @@ def _fake_gui_hooks(**addon_hooks: list[Any]) -> SimpleNamespace:
         browser_did_change_row=[],
         operation_did_execute=[],
         editor_did_load_note=[],
+        editor_did_fire_typing_timer=[],
         editor_did_init=[],
         overview_did_refresh=[],
         reviewer_did_show_question=[],

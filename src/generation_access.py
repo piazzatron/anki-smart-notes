@@ -27,6 +27,8 @@ from .app_state import (
     is_free_plan,
 )
 from .config import config
+from .generation_events import SkipReason, track_skipped
+from .models import GenerationSurface
 from .web_app import open_web_app
 
 
@@ -36,26 +38,35 @@ def needs_free_plan_opt_in() -> bool:
     return is_free_plan() and not config.did_see_free_plan_welcome
 
 
-def ensure_generation_available() -> bool:
-    """Open the account UI and reject a user-triggered generation when blocked."""
+def ensure_generation_available(surface: Optional[GenerationSurface] = None) -> bool:
+    """Open the account UI and reject a user-triggered generation when blocked.
+    With the surface the user generated from, a rejection sends generation_skipped."""
+    reason: SkipReason
     if needs_free_plan_opt_in():
         open_web_app()
-        return False
-
-    if is_capacity_remaining_or_legacy():
+        reason = "free_plan_lock"
+    elif is_capacity_remaining_or_legacy():
         return True
+    else:
+        open_generation_blocked_ui()
+        reason = "trial_ended" if app_state.is_free_trial() else "locked_app"
 
-    open_generation_blocked_ui()
+    if surface:
+        track_skipped(reason, surface)
     return False
 
 
-def ensure_paid_feature_available(feature: str) -> bool:
+def ensure_paid_feature_available(
+    feature: str, surface: Optional[GenerationSurface] = None
+) -> bool:
     """On the free plan, a paid feature (batch, or an image custom prompt) opens
     the upgrade sheet for it instead of running."""
     if not is_free_plan():
         return True
 
     open_web_app(upgrade_feature=feature)
+    if surface:
+        track_skipped("free_plan_lock", surface)
     return False
 
 

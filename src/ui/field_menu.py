@@ -27,6 +27,7 @@ from ..generation_access import (
     ensure_generation_available,
     ensure_paid_feature_available,
 )
+from ..generation_events import editor_surface, record_editor_generation
 from ..note_proccessor import NoteProcessor
 from ..telemetry import track_click
 from .custom_prompt import CustomImagePrompt, CustomTextPrompt, CustomTTSPrompt
@@ -83,11 +84,15 @@ class FieldMenu:
 
         def wrapped() -> None:
             track_click("field_menu.generate")
-            if not ensure_generation_available():
+            note = self.card.note()
+            original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
+            if not ensure_generation_available(editor_surface(note)):
                 return
 
             def on_success(_: bool):
                 self.editor.loadNote()
+                if hasattr(self.editor, "note"):
+                    record_editor_generation(self.editor, note, original_fields)
 
                 parent = self.editor.parentWindow
                 if isinstance(parent, browser.Browser) and getattr(  # type: ignore
@@ -150,7 +155,7 @@ class FieldMenu:
         return _on_success
 
     def _on_custom_text(self, _: bool) -> None:
-        if not ensure_generation_available():
+        if not ensure_generation_available("custom_field"):
             return
 
         CustomTextPrompt(
@@ -161,9 +166,9 @@ class FieldMenu:
         ).exec()
 
     def _on_custom_image(self, _: bool) -> None:
-        if not ensure_generation_available() or not ensure_paid_feature_available(
-            "images"
-        ):
+        if not ensure_generation_available(
+            "custom_field"
+        ) or not ensure_paid_feature_available("images", "custom_field"):
             return
 
         # This should be called with exec instead of show, but
@@ -178,7 +183,7 @@ class FieldMenu:
         ).show()
 
     def _on_custom_tts(self, _: bool) -> None:
-        if not ensure_generation_available():
+        if not ensure_generation_available("custom_field"):
             return
 
         CustomTTSPrompt(
