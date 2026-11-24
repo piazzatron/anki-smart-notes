@@ -238,12 +238,6 @@ class TTSPromptTestPayload(TypedDict):
     settings: TTSGenerationSettingsDto
 
 
-class SaveTestResultPayload(TypedDict):
-    token: str
-    cardId: int
-    fieldName: str
-
-
 class RandomTestCardPayload(TypedDict):
     noteTypeId: int
     deckId: int

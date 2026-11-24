@@ -21,15 +21,13 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 Runs one-off prompt tests for the web UI.
 
 Refetches the selected card so tests never trust client note data, generates a
-text, image, or audio preview through the providers, and keeps only the newest
-result as a token-guarded artifact that the user can save into a note field.
+text, image, or audio preview through the providers. Previews never touch the card.
 """
 
 import base64
 import random
-import secrets
 from dataclasses import dataclass
-from typing import Any, Literal, Optional, Union
+from typing import Any, Optional
 
 from anki.cards import Card, CardId
 from anki.collection import SearchNode
@@ -37,27 +35,21 @@ from anki.decks import DeckId
 from anki.errors import NotFoundError
 from anki.notes import Note
 from aqt import mw
-from aqt.operations.note import update_note
 
 from ..app_state import is_capacity_remaining
 from ..chat_provider import chat_provider
 from ..constants import GLOBAL_DECK_ID
 from ..field_resolver import field_resolver
 from ..image_provider import image_provider
-from ..markdown import convert_markdown_to_html
-from ..media_utils import ext_from_content_type, get_media_path, write_media
 from ..models.smart_fields import (
     ImagePromptTestRequest,
     RandomTestCardRequest,
-    SaveTestResultRequest,
     TextPromptTestRequest,
     TTSPromptTestRequest,
 )
 from ..prompt_fields import get_prompt_fields
 from ..prompt_helpers import get_empty_prompt_fields
 from ..tts_provider import tts_provider
-
-EXPIRED_TEST_RESULT_MESSAGE = "This result has expired — run the test again"
 
 
 @dataclass(frozen=True)
@@ -88,34 +80,6 @@ class TTSPromptTestContext:
 
     note: Optional[Note]
     request: TTSPromptTestRequest
-
-
-@dataclass(frozen=True)
-class TextTestArtifact:
-    """A text test result, kept only so the user can save it to the card."""
-
-    token: str
-    card_id: CardId
-    text: str
-
-
-@dataclass(frozen=True)
-class MediaTestArtifact:
-    """An image or audio test result, kept only so it can be saved to the card."""
-
-    token: str
-    card_id: CardId
-    kind: Literal["image", "audio"]
-    data: bytes
-    content_type: str
-
-
-TestArtifact = Union[TextTestArtifact, MediaTestArtifact]
-
-# One slot, deliberately: only the newest test result is savable. Every test
-# overwrites it, and the web UI's result token is what proves a save request
-# refers to the artifact still sitting here.
-_last_test_artifact: Optional[TestArtifact] = None
 
 
 def prepare_text_prompt_test(request: TextPromptTestRequest) -> TextPromptTestContext:
@@ -223,19 +187,7 @@ async def run_text_prompt_test(context: TextPromptTestContext) -> dict[str, Any]
     if not text:
         raise ValueError("No response received")
 
-    # A cardless run has no card to write back to, so it mints no savable artifact.
-    result = {"text": text, "fields": _tested_fields(context.note)}
-    if context.request.card_id is None:
-        return result
-
-    token = _remember_test_artifact(
-        TextTestArtifact(
-            token=_new_result_token(),
-            card_id=context.request.card_id,
-            text=text,
-        )
-    )
-    return {**result, "resultToken": token}
+    return {"text": text, "fields": _tested_fields(context.note)}
 
 
 async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, Any]:
@@ -266,24 +218,10 @@ async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, An
     if not response:
         raise ValueError("No response received")
 
-    # A cardless run has no card to write back to, so it mints no savable artifact.
-    result = {
+    return {
         "dataUrl": _data_url(response["data"], response["content_type"]),
         "fields": _tested_fields(context.note),
     }
-    if context.request.card_id is None:
-        return result
-
-    token = _remember_test_artifact(
-        MediaTestArtifact(
-            token=_new_result_token(),
-            card_id=context.request.card_id,
-            kind="image",
-            data=response["data"],
-            content_type=response["content_type"],
-        )
-    )
-    return {**result, "resultToken": token}
 
 
 async def run_tts_prompt_test(context: TTSPromptTestContext) -> dict[str, str]:
@@ -313,46 +251,7 @@ async def run_tts_prompt_test(context: TTSPromptTestContext) -> dict[str, str]:
     if not audio:
         raise ValueError("No response received")
 
-    content_type = _tts_content_type(settings.provider)
-    result = {"dataUrl": _data_url(audio, content_type)}
-    if context.request.card_id is None:
-        return result
-
-    token = _remember_test_artifact(
-        MediaTestArtifact(
-            token=_new_result_token(),
-            card_id=context.request.card_id,
-            kind="audio",
-            data=audio,
-            content_type=content_type,
-        )
-    )
-    return {**result, "resultToken": token}
-
-
-def save_test_result(request: SaveTestResultRequest) -> None:
-    """Write the newest test result into a note field. Main thread only."""
-    if not mw or not mw.col:
-        raise ValueError("Anki collection is not available")
-
-    artifact = _last_test_artifact
-    if (
-        artifact is None
-        or not secrets.compare_digest(artifact.token, request.token)
-        or artifact.card_id != request.card_id
-    ):
-        raise ValueError(EXPIRED_TEST_RESULT_MESSAGE)
-
-    # Refetch by id so the write never trusts the client's copy of the note.
-    note = _get_selected_card_note(request.card_id)
-    if request.field_name not in note:
-        raise ValueError(f"This note has no field named {request.field_name}")
-
-    note[request.field_name] = _render_artifact(artifact, note, request.field_name)
-
-    # CollectionOp gives the write an undo entry and refreshes every open Anki
-    # window, which the local server has no handle on otherwise.
-    update_note(parent=mw, note=note).run_in_background()
+    return {"dataUrl": _data_url(audio, _tts_content_type(settings.provider))}
 
 
 def pick_random_test_card(request: RandomTestCardRequest) -> Optional[Card]:
@@ -389,38 +288,10 @@ def pick_random_test_card(request: RandomTestCardRequest) -> Optional[Card]:
     return None
 
 
-def _render_artifact(artifact: TestArtifact, note: Note, field_name: str) -> str:
-    """Turn a test artifact into exactly what real generation would have written."""
-    if isinstance(artifact, TextTestArtifact):
-        # Tests render raw model output; generation writes converted HTML.
-        return convert_markdown_to_html(artifact.text)
-
-    extension = (
-        ext_from_content_type(artifact.content_type)
-        if artifact.kind == "image"
-        else ("wav" if artifact.content_type == "audio/wav" else "mp3")
-    )
-    path = write_media(get_media_path(note, field_name, extension), artifact.data)
-    if not path:
-        raise ValueError("Could not write the media file")
-
-    return f'<img src="{path}"/>' if artifact.kind == "image" else f"[sound:{path}]"
-
-
-def _remember_test_artifact(artifact: TestArtifact) -> str:
-    global _last_test_artifact
-    _last_test_artifact = artifact
-    return artifact.token
-
-
 def _tested_fields(note: Optional[Note]) -> dict[str, str]:
     """The fields the run read, so the web UI shows the prompt as sent rather than from
     its own copy of the card, which can predate edits made since it was selected."""
     return {} if note is None else {name: note[name] for name in note.keys()}  # noqa: SIM118
-
-
-def _new_result_token() -> str:
-    return secrets.token_urlsafe(16)
 
 
 def _get_selected_card_note(card_id: CardId) -> Note:

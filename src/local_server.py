@@ -61,7 +61,6 @@ from .services.prompt_test_service import (
     run_image_prompt_test,
     run_text_prompt_test,
     run_tts_prompt_test,
-    save_test_result,
 )
 from .services.smart_field_service import smart_field_service
 from .services.usage_service import get_times_used
@@ -670,10 +669,6 @@ async def _run_test_tts(payload: dict[str, Any]) -> dict[str, str]:
     return await run_tts_prompt_test(context)
 
 
-def _run_save_test_result(payload: dict[str, Any]) -> None:
-    save_test_result(dto.parse_save_test_result(payload))
-
-
 def _run_random_test_card(payload: dict[str, Any]) -> dict[str, Any]:
     card = pick_random_test_card(dto.parse_random_test_card(payload))
     if card is None:
@@ -808,7 +803,6 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "prompts.test": _run_test_prompt,
     "images.test": _run_test_image,
     "tts.test": _run_test_tts,
-    "notes.saveTestResult": _run_save_test_result,
     "notes.randomTestCard": _run_random_test_card,
     "support.sendFeedback": _run_send_feedback,
     "account.refresh": _run_refresh_account,

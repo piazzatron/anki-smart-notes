@@ -951,64 +951,6 @@ async def test_image_test_command_returns_ephemeral_result(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_save_test_result_command_dispatch(monkeypatch):
-    import src.local_server
-
-    parsed = object()
-    monkeypatch.setattr(
-        src.local_server.dto, "parse_save_test_result", lambda _: parsed
-    )
-    save_test_result = MagicMock()
-    monkeypatch.setattr(src.local_server, "save_test_result", save_test_result)
-    monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
-
-    server = _make_server()
-    async with TestClient(TestServer(_make_app(server))) as client:
-        resp = await client.post(
-            "/api/command",
-            json=_command_request(
-                "notes.saveTestResult",
-                {"token": "token-1", "cardId": 99, "fieldName": "Back"},
-            ),
-            headers={"X-Session-Token": server.session_token},
-        )
-
-        assert resp.status == 200
-        assert (await resp.json()) == {"ok": True}
-        save_test_result.assert_called_once_with(parsed)
-
-
-@pytest.mark.asyncio
-async def test_save_test_result_command_surfaces_an_expired_result(monkeypatch):
-    import src.local_server
-    from src.services.prompt_test_service import EXPIRED_TEST_RESULT_MESSAGE
-
-    monkeypatch.setattr(
-        src.local_server.dto, "parse_save_test_result", lambda _: object()
-    )
-
-    def expired(_):
-        raise ValueError(EXPIRED_TEST_RESULT_MESSAGE)
-
-    monkeypatch.setattr(src.local_server, "save_test_result", expired)
-    monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
-
-    server = _make_server()
-    async with TestClient(TestServer(_make_app(server))) as client:
-        resp = await client.post(
-            "/api/command",
-            json=_command_request("notes.saveTestResult", {"token": "stale"}),
-            headers={"X-Session-Token": server.session_token},
-        )
-
-        assert resp.status == 400
-        assert (await resp.json()) == {
-            "ok": False,
-            "error": EXPIRED_TEST_RESULT_MESSAGE,
-        }
-
-
-@pytest.mark.asyncio
 async def test_voice_catalog_is_available_without_api_token(monkeypatch):
     import src.local_server
 

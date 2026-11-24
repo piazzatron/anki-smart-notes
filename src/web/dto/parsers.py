@@ -32,7 +32,6 @@ from ...models.smart_fields import (
     ImagePromptTestRequest,
     ImageSmartFieldSettings,
     RandomTestCardRequest,
-    SaveTestResultRequest,
     SmartField,
     SmartFieldCreate,
     SmartFieldSettings,
@@ -55,7 +54,6 @@ from .models import (
     PromptGenerateRequest,
     RandomTestCardPayload,
     ReviewClaimSendPayload,
-    SaveTestResultPayload,
     SettingsDto,
     SmartFieldCreatePayload,
     SmartFieldIdPayload,
@@ -199,15 +197,6 @@ def parse_tts_prompt_test(payload: dict[str, Any]) -> TTSPromptTestRequest:
     )
 
 
-def parse_save_test_result(payload: dict[str, Any]) -> SaveTestResultRequest:
-    raw = cast(SaveTestResultPayload, payload)
-    return SaveTestResultRequest(
-        token=raw["token"],
-        card_id=_card_id(payload),
-        field_name=raw["fieldName"],
-    )
-
-
 def parse_random_test_card(payload: dict[str, Any]) -> RandomTestCardRequest:
     raw = cast(RandomTestCardPayload, payload)
     return RandomTestCardRequest(
@@ -317,10 +306,6 @@ def parse_tts_generation_settings(payload: dict[str, Any]) -> TTSGenerationSetti
         model=raw["model"],
         voice_id=raw["voiceId"],
     )
-
-
-def _card_id(payload: dict[str, Any]) -> CardId:
-    return cast(CardId, payload["cardId"])
 
 
 def _optional_card_id(payload: dict[str, Any]) -> CardId | None:

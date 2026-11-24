@@ -93,15 +93,6 @@ class TTSPromptTestRequest:
 
 
 @dataclass(frozen=True)
-class SaveTestResultRequest:
-    """Validated intent to write the last test result into a note field."""
-
-    token: str
-    card_id: CardId
-    field_name: str
-
-
-@dataclass(frozen=True)
 class RandomTestCardRequest:
     """Validated intent to seed the tester with a card the field could run on."""
 
