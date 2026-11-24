@@ -18,7 +18,10 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Optional
+
+from aqt import QTimer
 
 from .app_state import (
     AppState,
@@ -28,7 +31,9 @@ from .app_state import (
 )
 from .config import config
 from .generation_events import SkipReason, track_skipped
+from .logger import logger
 from .models import GenerationSurface
+from .subscription_provider import PlanInfo
 from .web_app import open_web_app
 
 
@@ -109,3 +114,60 @@ def refresh_account_after_generation_rejected() -> None:
 
 def _open_web_app_if_still_blocked(_: AppState) -> None:
     ensure_generation_available()
+
+
+# Whether the trial-ended screen has opened by itself this Anki session.
+_trial_end_opened = False
+_cycle_end_timer: Optional[QTimer] = None
+# After the cycle's end, so the server has moved the user to the free plan.
+CYCLE_END_GRACE_MS = 5000
+
+
+def watch_trial_end() -> None:
+    """Open the trial-ended screen as soon as a trial is over, however it ended:
+    on the first account refresh that finds it over (Anki starting, background
+    generation using it up), and at the moment the trial's time runs out while
+    Anki is running. Once per Anki session, so closing the window doesn't bring
+    it back on every refresh."""
+    app_state.on_account_changed(_on_account_changed)
+
+
+def _trial_is_over() -> bool:
+    return needs_free_plan_opt_in() or (
+        app_state.is_free_trial() and not is_capacity_remaining_or_legacy()
+    )
+
+
+def _on_account_changed() -> None:
+    global _trial_end_opened
+    state = app_state.state
+    if state["status"] != "AUTHENTICATED":
+        return
+    _schedule_cycle_end(state["plan"])
+    if _trial_end_opened or not _trial_is_over():
+        return
+    _trial_end_opened = True
+    open_web_app()
+
+
+def _schedule_cycle_end(plan: PlanInfo) -> None:
+    """Refresh the account just after a trial's time runs out, which moves the
+    user to the free plan and so opens the trial-ended screen."""
+    global _cycle_end_timer
+    if _cycle_end_timer is not None:
+        _cycle_end_timer.stop()
+        _cycle_end_timer = None
+    ends_at = plan.get("endsAt")
+    if plan["planType"] != "trial" or ends_at is None:
+        return
+    end = datetime.fromisoformat(ends_at.replace("Z", "+00:00"))
+    ms = (end - datetime.now(timezone.utc)).total_seconds() * 1000
+    # A QTimer takes at most a signed 32-bit interval, about 24 days; trials
+    # and free months end sooner, or a later refresh schedules it.
+    if ms <= 0 or ms + CYCLE_END_GRACE_MS > 2**31 - 1:
+        return
+    logger.debug(f"Trial ends in {ms / 1000:.0f}s; refreshing then")
+    _cycle_end_timer = QTimer()
+    _cycle_end_timer.setSingleShot(True)
+    _cycle_end_timer.timeout.connect(lambda: app_state.update_account_state())
+    _cycle_end_timer.start(int(ms) + CYCLE_END_GRACE_MS)

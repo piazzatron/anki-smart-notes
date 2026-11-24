@@ -102,6 +102,10 @@ class AppStateManager:
             self.server_unreachable = unreachable
             event_bus.publish(StateInvalidated())
 
+    def on_account_changed(self, callback: Callable[[], None]) -> None:
+        """Run `callback` on the main thread whenever the account state changes."""
+        self._state.state_changed.connect(lambda _state: callback())
+
     def is_free_trial(self) -> bool:
         state = self._state.s
         return (

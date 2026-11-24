@@ -64,6 +64,9 @@ class PlanInfo(TypedDict):
     # The voices the plan allows; None when it allows every voice.
     allowedVoices: Optional[list[VoiceRule]]
     daysLeft: int
+    # When the current cycle ends (ISO 8601). Servers before it don't send it,
+    # so read it with .get().
+    endsAt: Optional[str]
     totalDays: int
     textCreditsUsed: int
     textCreditsCapacity: int

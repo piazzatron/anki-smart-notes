@@ -45,7 +45,7 @@ from .database.migrations import run_migrations
 from .decks import deck_id_to_name_map
 from .event_bus import event_bus
 from .feature_flags import refresh_feature_flags
-from .generation_access import ensure_generation_available
+from .generation_access import ensure_generation_available, watch_trial_end
 from .generation_events import (
     editor_surface,
     on_editor_did_load_note,
@@ -377,6 +377,7 @@ def _on_start_actions() -> None:
     refresh_feature_flags()
     web_loader.start()
 
+    watch_trial_end()
     app_state.update_account_state()
     if sentry:
         sentry.configure_scope()
