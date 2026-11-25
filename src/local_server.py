@@ -43,6 +43,7 @@ from .constants import SITE_URL_DEV
 from .decks import deck_id_to_name_map
 from .event_bus import (
     BrowserSelectionChanged,
+    FeedbackRequested,
     StateInvalidated,
     UpgradeRequested,
     WebEvent,
@@ -474,6 +475,8 @@ class LocalServer:
                     await response.write(
                         f"event: ui.upgradeRequested\ndata: {payload}\n\n".encode()
                     )
+                if any(isinstance(e, FeedbackRequested) for e in events):
+                    await response.write(b"event: ui.feedbackRequested\ndata: {}\n\n")
         except (ConnectionResetError, ConnectionError):
             pass  # Client disconnected
         finally:
@@ -728,10 +731,13 @@ async def _run_suggest_prompt(payload: dict[str, Any]) -> dict[str, str]:
 
 async def _run_send_feedback(payload: dict[str, Any]) -> None:
     message = dto.parse_feedback_message(payload)
+    kind = dto.parse_feedback_kind(payload)
     args = await asyncio.get_running_loop().run_in_executor(
         None,
         lambda: _run_on_main_sync(lambda: _prepare_feedback_args(message)),
     )
+    if kind is not None:
+        args["kind"] = kind
     await api.get_api_response(path="feedback", args=args)
 
 

@@ -254,6 +254,15 @@ def parse_feedback_message(payload: dict[str, Any]) -> str:
     return message
 
 
+def parse_feedback_kind(payload: dict[str, Any]) -> str | None:
+    """Whether the feedback is a feature request or a bug report, if the
+    web build sent it."""
+    kind = cast(FeedbackPayload, payload).get("kind")
+    if kind not in (None, "feature", "bug"):
+        raise ValueError("kind must be feature or bug")
+    return kind
+
+
 def parse_auth_exchange_code(payload: dict[str, Any]) -> str:
     code = cast(AuthExchangeCodePayload, payload)["code"].strip().upper()
     if not code:

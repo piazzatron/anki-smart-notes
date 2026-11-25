@@ -853,6 +853,13 @@ def test_parse_prompt_generate_rejects_non_chat_image_field_type():
         dto.parse_prompt_generate(payload)
 
 
+def test_parse_feedback_kind_accepts_feature_bug_or_none():
+    assert dto.parse_feedback_kind({"message": "x", "kind": "bug"}) == "bug"
+    assert dto.parse_feedback_kind({"message": "x"}) is None
+    with pytest.raises(ValueError):
+        dto.parse_feedback_kind({"message": "x", "kind": "praise"})
+
+
 def test_parse_feedback_message_strips_and_requires_content():
     assert dto.parse_feedback_message({"message": "  Please help  "}) == "Please help"
 

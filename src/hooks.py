@@ -463,6 +463,16 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     action.triggered.connect(lambda _: open_from_menu())
     menu.addAction(action)
+
+    feedback_action = QAction("Feature request / bug report", parent)
+    feedback_action.setObjectName("smartNotesFeedback")
+
+    def open_feedback_from_menu() -> None:
+        track_click(f"menu.feedback.{window}")
+        open_web_app(feedback=True)
+
+    feedback_action.triggered.connect(lambda _: open_feedback_from_menu())
+    menu.addAction(feedback_action)
     return menu
 
 

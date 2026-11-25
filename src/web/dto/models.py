@@ -22,6 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Union
 
+from typing_extensions import NotRequired
+
 if TYPE_CHECKING:
     from anki.decks import DeckId
 
@@ -289,6 +291,8 @@ class NoteTypesDescribePayload(TypedDict, total=False):
 
 class FeedbackPayload(TypedDict):
     message: str
+    # Absent from web builds older than the feature/bug choice.
+    kind: NotRequired[Literal["feature", "bug"]]
 
 
 class AuthExchangeCodePayload(TypedDict):

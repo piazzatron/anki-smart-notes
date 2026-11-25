@@ -728,7 +728,9 @@ async def test_send_feedback_command_posts_plugin_context(monkeypatch):
     async with TestClient(TestServer(_make_app(server))) as client:
         resp = await client.post(
             "/api/command",
-            json=_command_request("support.sendFeedback", {"message": "anything"}),
+            json=_command_request(
+                "support.sendFeedback", {"message": "anything", "kind": "feature"}
+            ),
             headers={"X-Session-Token": server.session_token},
         )
 
@@ -740,6 +742,7 @@ async def test_send_feedback_command_posts_plugin_context(monkeypatch):
                 "message": "Please add a shortcut",
                 "version": "2.23.9",
                 "platform": src.local_server.sys.platform,
+                "kind": "feature",
             },
         )
 

@@ -29,7 +29,7 @@ from .api_client import api
 from .app_state import app_state
 from .config import config
 from .constants import WEB_APP_DEV_URL
-from .event_bus import UpgradeRequested, event_bus
+from .event_bus import FeedbackRequested, UpgradeRequested, WebEvent, event_bus
 from .local_server import LOCAL_SERVER_HOST, LocalServer, WindowLoad
 from .logger import logger
 from .sentry import with_sentry
@@ -59,9 +59,11 @@ def ensure_local_server_started() -> LocalServer:
 
 
 @with_sentry
-def open_web_app(*, upgrade_feature: Optional[str] = None) -> None:
+def open_web_app(
+    *, upgrade_feature: Optional[str] = None, feedback: bool = False
+) -> None:
     """Open or raise the Smart Notes window, optionally on the upgrade sheet for
-    a feature the account's plan doesn't include."""
+    a feature the account's plan doesn't include, or on the feedback dialog."""
     global _web_app_dialog
 
     if _local_server is None:
@@ -75,15 +77,22 @@ def open_web_app(*, upgrade_feature: Optional[str] = None) -> None:
         )
         return
     app_state.update_account_state()
+    request: Optional[WebEvent] = (
+        UpgradeRequested(upgrade_feature)
+        if upgrade_feature is not None
+        else FeedbackRequested()
+        if feedback
+        else None
+    )
     if _web_app_dialog is not None:
         _web_app_dialog.raise_()
         _web_app_dialog.activateWindow()
-        if upgrade_feature is not None:
-            event_bus.publish(UpgradeRequested(upgrade_feature))
+        if request is not None:
+            event_bus.publish(request)
         return
 
-    if upgrade_feature is not None:
-        event_bus.publish_to_next_subscriber(UpgradeRequested(upgrade_feature))
+    if request is not None:
+        event_bus.publish_to_next_subscriber(request)
 
     web_loader.select_for_window()
     # Dev builds load the Vite dev server for HMR (`cli/sn up web`), unless told to

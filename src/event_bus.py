@@ -46,7 +46,14 @@ class UpgradeRequested:
     feature: str
 
 
-WebEvent = Union[StateInvalidated, BrowserSelectionChanged, UpgradeRequested]
+@dataclass(frozen=True)
+class FeedbackRequested:
+    """Ephemeral: open the web UI's feedback dialog."""
+
+
+WebEvent = Union[
+    StateInvalidated, BrowserSelectionChanged, UpgradeRequested, FeedbackRequested
+]
 
 
 class EventBus:
