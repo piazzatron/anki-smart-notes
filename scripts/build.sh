@@ -207,8 +207,22 @@ launch-anki-with-logs () {
 }
 
 # Helper: launch the user's main Anki install against the default profile dir.
+# The installed add-on (1531888719) is disabled for the run: loaded beside the copy
+# under test, its Sentry reports that copy's errors as production events, since both
+# log to the "smart_notes" logger and its filter accepts any "smart-notes" path.
+# On exit it's re-enabled and the main profile's link removed, so a normal Anki
+# launch afterwards loads only the installed add-on.
 launch-anki-main () {
+   local MAIN_ADDONS=~/Library/Application\ Support/Anki2/addons21
+   local INSTALLED_META="$MAIN_ADDONS/1531888719/meta.json"
    stop-running-anki
+
+   if [ -f "$INSTALLED_META" ] && jq -e '.disabled != true' "$INSTALLED_META" > /dev/null; then
+     jq '.disabled = true' "$INSTALLED_META" > /tmp/meta_tmp.json && cat /tmp/meta_tmp.json > "$INSTALLED_META"
+     echo "Disabled the installed Smart Notes (1531888719) for this run"
+     trap "jq '.disabled = false' \"$INSTALLED_META\" > /tmp/meta_tmp.json && cat /tmp/meta_tmp.json > \"$INSTALLED_META\"; rm -f \"$MAIN_ADDONS/smart-notes\"; echo 'Re-enabled the installed Smart Notes'" EXIT
+   fi
+
    # Main and sandbox launches intentionally share the same LaunchServices/log
    # plumbing so manual testing and Computer Use testing see the same behavior.
    launch-anki-with-logs
