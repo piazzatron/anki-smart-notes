@@ -26,6 +26,8 @@ from ...constants import GLOBAL_DECK_ID
 from .builders import (
     build_catalog,
     build_generation_defaults,
+    build_note_search_result,
+    build_note_types_described,
     build_selection_changed,
     build_selection_cleared,
     build_settings,
@@ -34,6 +36,8 @@ from .builders import (
 )
 from .models import (
     CHAT_REASONING_LEVELS,
+    NoteSearchResultDto,
+    NoteTypesDescribeResultDto,
     PromptGenerateRequest,
     SettingsDto,
     SmartFieldDto,
@@ -49,6 +53,8 @@ from .parsers import (
     parse_generation_defaults,
     parse_image_generation_settings,
     parse_image_prompt_test,
+    parse_note_search,
+    parse_note_types_describe,
     parse_prompt_generate,
     parse_prompt_suggest,
     parse_random_test_card,
@@ -67,6 +73,8 @@ from .parsers import (
 __all__ = [
     "GLOBAL_DECK_ID",
     "CHAT_REASONING_LEVELS",
+    "NoteSearchResultDto",
+    "NoteTypesDescribeResultDto",
     "PromptGenerateRequest",
     "SettingsDto",
     "SmartFieldDto",
@@ -74,6 +82,8 @@ __all__ = [
     "VoiceCatalogDto",
     "build_catalog",
     "build_generation_defaults",
+    "build_note_search_result",
+    "build_note_types_described",
     "build_selection_changed",
     "build_selection_cleared",
     "build_settings",
@@ -87,6 +97,8 @@ __all__ = [
     "parse_generation_defaults",
     "parse_image_generation_settings",
     "parse_image_prompt_test",
+    "parse_note_search",
+    "parse_note_types_describe",
     "parse_prompt_generate",
     "parse_prompt_suggest",
     "parse_random_test_card",

@@ -44,7 +44,12 @@ from .models import (
     ImageGenerationSettingsDto,
     ImageSmartFieldDto,
     ImageSmartFieldSettingsDto,
+    NoteDto,
+    NoteSearchResultDto,
+    NoteTemplateDto,
+    NoteTypeDescriptionDto,
     NoteTypeDto,
+    NoteTypesDescribeResultDto,
     SettingsDto,
     SmartFieldDto,
     StateDto,
@@ -62,6 +67,7 @@ if TYPE_CHECKING:
 
     from ...app_state import AppState
     from ...feature_flags import FeatureFlags
+    from ...services.notes_service import NoteSearchResult, NoteTypeDescription
 
 
 def build_state(
@@ -229,6 +235,46 @@ def build_selection_changed(
 def build_selection_cleared(count: int) -> dict[str, Any]:
     """Selection payload when the Browser does not have exactly one row selected."""
     return {"note": None, "count": count}
+
+
+def build_note_search_result(result: NoteSearchResult) -> NoteSearchResultDto:
+    return NoteSearchResultDto(
+        total=result.total,
+        notes=[
+            NoteDto(
+                id=note.id,
+                noteTypeId=note.mid,
+                fields=dict(note.items()),
+                tags=list(note.tags),
+            )
+            for note in result.notes
+        ],
+    )
+
+
+def build_note_types_described(
+    descriptions: list[NoteTypeDescription],
+) -> NoteTypesDescribeResultDto:
+    return NoteTypesDescribeResultDto(
+        noteTypes=[
+            NoteTypeDescriptionDto(
+                id=d.note_type["id"],
+                name=d.note_type["name"],
+                fields=[field["name"] for field in d.note_type["flds"]],
+                templates=[
+                    NoteTemplateDto(
+                        name=template["name"],
+                        front=template["qfmt"],
+                        back=template["afmt"],
+                    )
+                    for template in d.note_type["tmpls"]
+                ],
+                css=d.note_type["css"],
+                noteCount=d.note_count,
+            )
+            for d in descriptions
+        ]
+    )
 
 
 def _smart_field_dto(field: SmartField) -> SmartFieldDto:

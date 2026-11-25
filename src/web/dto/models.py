@@ -193,6 +193,37 @@ class VoiceCatalogItemDto(TypedDict):
     priceTier: VoicePriceTier
 
 
+class NoteDto(TypedDict):
+    id: int
+    noteTypeId: int
+    fields: dict[str, str]
+    tags: list[str]
+
+
+class NoteSearchResultDto(TypedDict):
+    total: int
+    notes: list[NoteDto]
+
+
+class NoteTemplateDto(TypedDict):
+    name: str
+    front: str
+    back: str
+
+
+class NoteTypeDescriptionDto(TypedDict):
+    id: int
+    name: str
+    fields: list[str]
+    templates: list[NoteTemplateDto]
+    css: str
+    noteCount: int
+
+
+class NoteTypesDescribeResultDto(TypedDict):
+    noteTypes: list[NoteTypeDescriptionDto]
+
+
 # -- Inbound command payloads (JSON -> domain). Each parser casts a raw dict to
 # the matching type below, so the wire keys and their types are declared once
 # and every field access is statically checked. --
@@ -244,6 +275,18 @@ class RandomTestCardPayload(TypedDict):
     filledFieldNames: list[str]
 
 
+class _NoteSearchOptions(TypedDict, total=False):
+    limit: int
+
+
+class NoteSearchPayload(_NoteSearchOptions):
+    query: str
+
+
+class NoteTypesDescribePayload(TypedDict, total=False):
+    noteTypeIds: list[int]
+
+
 class FeedbackPayload(TypedDict):
     message: str
 
@@ -271,6 +314,12 @@ class BrowserFieldTarget:
     note_type_id: int
     deck_id: int
     field_name: str
+
+
+@dataclass(frozen=True)
+class NoteSearchRequest:
+    query: str
+    limit: int
 
 
 @dataclass(frozen=True)

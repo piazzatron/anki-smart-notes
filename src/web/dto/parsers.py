@@ -50,6 +50,9 @@ from .models import (
     ImageGenerationSettingsDto,
     ImagePromptTestPayload,
     ImageSmartFieldSettingsDto,
+    NoteSearchPayload,
+    NoteSearchRequest,
+    NoteTypesDescribePayload,
     PromptGeneratePayload,
     PromptGenerateRequest,
     RandomTestCardPayload,
@@ -67,6 +70,12 @@ from .models import (
 
 if TYPE_CHECKING:
     from ...review_claim import ReviewClaimStep
+
+# notes.search returns whole notes, fields and all: 50 is plenty to sample a note type
+# for analysis when the caller doesn't say how many it wants. The cap keeps one request
+# from loading a whole collection on Anki's main thread.
+DEFAULT_NOTE_SEARCH_LIMIT = 50
+MAX_NOTE_SEARCH_LIMIT = 1000
 
 # The command endpoints sit behind the local server's session-token boundary, so
 # every payload comes from our own webview. We cast each raw dict to its wire
@@ -204,6 +213,19 @@ def parse_random_test_card(payload: dict[str, Any]) -> RandomTestCardRequest:
         deck_id=cast(DeckId, raw["deckId"]),
         filled_field_names=raw["filledFieldNames"],
     )
+
+
+def parse_note_search(payload: dict[str, Any]) -> NoteSearchRequest:
+    raw = cast(NoteSearchPayload, payload)
+    return NoteSearchRequest(
+        query=raw["query"],
+        limit=min(raw.get("limit", DEFAULT_NOTE_SEARCH_LIMIT), MAX_NOTE_SEARCH_LIMIT),
+    )
+
+
+def parse_note_types_describe(payload: dict[str, Any]) -> list[int] | None:
+    """The note type ids to describe, or None for all of them."""
+    return cast(NoteTypesDescribePayload, payload).get("noteTypeIds")
 
 
 def parse_prompt_generate(payload: dict[str, Any]) -> PromptGenerateRequest:

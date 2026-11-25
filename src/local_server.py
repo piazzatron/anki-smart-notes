@@ -53,6 +53,7 @@ from .logger import logger
 from .review_claim import get_review_claim_state, send_review_claim
 from .sentry import sentry
 from .services import auth_service, settings_service
+from .services.notes_service import describe_note_types, search_notes
 from .services.prompt_test_service import (
     pick_random_test_card,
     prepare_image_prompt_test,
@@ -676,6 +677,18 @@ def _run_random_test_card(payload: dict[str, Any]) -> dict[str, Any]:
     return dto.build_selection_changed(card.note(), card.id, card.did)
 
 
+def _run_search_notes(payload: dict[str, Any]) -> dto.NoteSearchResultDto:
+    request = dto.parse_note_search(payload)
+    return dto.build_note_search_result(search_notes(request.query, request.limit))
+
+
+def _run_describe_note_types(
+    payload: dict[str, Any],
+) -> dto.NoteTypesDescribeResultDto:
+    note_type_ids = dto.parse_note_types_describe(payload)
+    return dto.build_note_types_described(describe_note_types(note_type_ids))
+
+
 async def _run_generate_prompt(payload: dict[str, Any]) -> dict[str, str]:
     request = dto.parse_prompt_generate(payload)
     args = await asyncio.get_running_loop().run_in_executor(
@@ -804,6 +817,8 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "images.test": _run_test_image,
     "tts.test": _run_test_tts,
     "notes.randomTestCard": _run_random_test_card,
+    "notes.search": _run_search_notes,
+    "noteTypes.describe": _run_describe_note_types,
     "support.sendFeedback": _run_send_feedback,
     "account.refresh": _run_refresh_account,
     "auth.exchangeCode": _run_exchange_auth_code,

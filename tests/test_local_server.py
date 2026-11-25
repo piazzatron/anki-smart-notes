@@ -990,6 +990,107 @@ async def test_open_browser_command_dispatch(monkeypatch):
         open_anki_browser.assert_called_once_with()
 
 
+@pytest.fixture
+def real_collection(monkeypatch, tmp_path):
+    """A real Anki collection behind the notes service, with commands run inline."""
+    from anki.collection import Collection
+
+    import src.services.notes_service
+
+    col = Collection(str(tmp_path / "collection.anki2"))
+    monkeypatch.setattr(
+        src.services.notes_service, "mw", types.SimpleNamespace(col=col)
+    )
+    monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
+    yield col
+    col.close()
+
+
+async def _post_command(command: str, payload: dict[str, Any]):
+    server = _make_server()
+    async with TestClient(TestServer(_make_app(server))) as client:
+        resp = await client.post(
+            "/api/command",
+            json=_command_request(command, payload),
+            headers={"X-Session-Token": server.session_token},
+        )
+        return resp.status, await resp.json()
+
+
+@pytest.mark.asyncio
+async def test_notes_search_returns_a_random_sample(real_collection):
+    col = real_collection
+    basic = col.models.by_name("Basic")
+    for i in range(60):
+        note = col.new_note(basic)
+        note["Front"] = f"word {i}"
+        note.tags = ["vocab"]
+        col.add_note(note, col.decks.id("Default"))
+    cloze = col.new_note(col.models.by_name("Cloze"))
+    cloze["Text"] = "{{c1::cat}}"
+    col.add_note(cloze, col.decks.id("Default"))
+
+    # 50 when the caller doesn't say, and as many as it asks for when it does.
+    status, body = await _post_command("notes.search", {"query": f"mid:{basic['id']}"})
+    assert status == 200
+    assert len(body["result"]["notes"]) == 50
+    _, body = await _post_command(
+        "notes.search", {"query": f"mid:{basic['id']}", "limit": 1000}
+    )
+    result = body["result"]
+    assert result["total"] == 60
+    assert len({note["id"] for note in result["notes"]}) == 60
+    note = result["notes"][0]
+    assert note["noteTypeId"] == basic["id"]
+    assert set(note["fields"]) == {"Front", "Back"}
+    assert note["fields"]["Front"].startswith("word ")
+    assert note["tags"] == ["vocab"]
+
+    # A random sample, not Anki's first notes every time.
+    seen = set()
+    for _ in range(5):
+        _, body = await _post_command(
+            "notes.search", {"query": f"mid:{basic['id']}", "limit": 5}
+        )
+        seen |= {note["id"] for note in body["result"]["notes"]}
+    assert len(seen) > 5
+
+
+@pytest.mark.asyncio
+async def test_notes_search_rejects_an_invalid_anki_search(real_collection):
+    status, body = await _post_command("notes.search", {"query": "(", "limit": 5})
+
+    assert status == 400
+    assert body["ok"] is False
+    assert body["error"]
+
+
+@pytest.mark.asyncio
+async def test_note_types_describe_returns_schemas_and_note_counts(real_collection):
+    col = real_collection
+    basic = col.models.by_name("Basic")
+    note = col.new_note(basic)
+    note["Front"] = "dog"
+    col.add_note(note, col.decks.id("Default"))
+
+    _, body = await _post_command("noteTypes.describe", {})
+    described = {nt["name"]: nt for nt in body["result"]["noteTypes"]}
+    assert {"Basic", "Cloze"} <= set(described)
+    assert described["Basic"]["fields"] == ["Front", "Back"]
+    assert described["Basic"]["noteCount"] == 1
+    assert described["Cloze"]["noteCount"] == 0
+    [template] = described["Basic"]["templates"]
+    assert "{{Front}}" in template["front"]
+    assert "{{Back}}" in template["back"]
+    assert described["Basic"]["css"]
+
+    status, body = await _post_command(
+        "noteTypes.describe", {"noteTypeIds": [basic["id"]]}
+    )
+    assert status == 200
+    assert [nt["id"] for nt in body["result"]["noteTypes"]] == [basic["id"]]
+
+
 def test_server_falls_back_to_the_next_port_when_the_first_is_taken(monkeypatch):
     import socket
     import urllib.request
