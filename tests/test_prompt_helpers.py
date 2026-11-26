@@ -158,6 +158,12 @@ YOMITAN_GLOSSARY = (
         ("Tom&nbsp;&amp; Jerry<br>cat &lt;3", True, "Meaning: Tom & Jerry\ncat <3"),
         # A field with nothing but markup is empty once stripped.
         ('<img src="dog.jpg">', True, None),
+        # Anki sound tags are no text, with or without stripping HTML, so a
+        # field holding only one is empty.
+        ("word<br>[sound:hypertts-a1b2.mp3]", True, "Meaning: word"),
+        ("word [sound:hypertts-a1b2.mp3]", False, "Meaning: word"),
+        ("[sound:hypertts-a1b2.mp3]", True, None),
+        (" [sound:hypertts-a1b2.mp3] ", False, None),
     ],
 )
 def test_interpolate_prompt_strips_field_html(field, strip_html, expected, monkeypatch):

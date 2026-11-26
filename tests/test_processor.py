@@ -1385,3 +1385,64 @@ def test_field_button_shows_generating_on_the_fields_it_regenerates(
     names = n.keys()
     working = fields_regenerated_with(card, options["target_field"])  # type: ignore
     assert {names[i] for i in working} == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("front", "spoken"),
+    [
+        ("Привет [sound:hypertts-a1b2.mp3]", ["Привет"]),
+        # A source holding only a sound tag has nothing to read.
+        ("[sound:hypertts-a1b2.mp3]", []),
+    ],
+)
+async def test_voice_fields_never_read_sound_tags(front, spoken, monkeypatch):
+    import src.app_state
+    import src.dag
+    import src.field_resolver
+    from src.field_resolver import FieldResolver
+    from src.models.smart_fields import SmartFieldCreate, TTSSmartFieldSettings
+    from src.note_proccessor import NoteProcessor
+    from src.services.smart_field_service import smart_field_service
+
+    smart_field_service.create_smart_field(
+        SmartFieldCreate(
+            note_type_id=NOTE_TYPE_ID,
+            deck_id=DECK_ID,
+            target_field_name="Audio",
+            enabled=True,
+            settings=TTSSmartFieldSettings(
+                source_field_name="Front",
+                provider="openai",
+                model="tts-1",
+                voice_id="alloy",
+            ),
+        )
+    )
+    note = MockNote({"Front": front, "Audio": ""})
+    providers = RecordingProviders()
+    media = MagicMock()
+    media.write_data.side_effect = lambda name, data: name
+    config = MockConfig()
+    monkeypatch.setattr(src.dag, "get_fields", lambda _: note.fields())
+    monkeypatch.setattr(src.app_state, "config", config)
+    monkeypatch.setattr(src.app_state, "app_state", MockAppState("medium"))
+    monkeypatch.setattr(src.field_resolver, "mw", MagicMock(col=MagicMock(media=media)))
+    monkeypatch.setattr(
+        src.field_resolver,
+        "get_voice_catalog",
+        lambda: [sample_voice("openai", "tts-1", "alloy", "All", "Female")],
+    )
+    resolver = FieldResolver(
+        openai_provider=MockOpenAIClient(),
+        chat_provider=providers,
+        tts_provider=providers,
+        image_provider=providers,
+    )  # type: ignore
+
+    await NoteProcessor(field_resolver=resolver, config=config).process_note(
+        note, deck_id=DECK_ID, surface="editor_edit"
+    )
+
+    assert [tts["input"] for tts in providers.tts] == spoken
+    assert bool(note["Audio"]) == bool(spoken)

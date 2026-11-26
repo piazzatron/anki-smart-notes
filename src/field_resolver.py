@@ -58,7 +58,11 @@ from .models.smart_fields import (
 )
 from .nodes import FieldNode
 from .open_ai_client import OpenAIClient, openai_provider
-from .prompt_helpers import get_empty_prompt_fields, interpolate_prompt
+from .prompt_helpers import (
+    get_empty_prompt_fields,
+    interpolate_prompt,
+    strip_sound_tags,
+)
 from .tts_provider import TTSProvider, tts_provider
 from .utils.notes_utils import get_chained_ai_fields, get_note_type
 from .voice_catalog import get_voice_catalog, plan_voice
@@ -137,7 +141,7 @@ class FieldResolver:
             source_field_name_lower = settings.source_field_name.lower()
             for note_field, value in note.items():  # type: ignore[attr-defined]
                 if note_field.lower() == source_field_name_lower:
-                    source_value = cast(Optional[str], value)
+                    source_value = strip_sound_tags(value)
                     break
             if not source_value:
                 node.skip_reason = "inputs_empty"

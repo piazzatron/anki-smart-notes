@@ -34,17 +34,25 @@ from .utils import to_lowercase_dict
 _HIDDEN_CONTENT = re.compile(r"<(style|script)\b.*?</\1\s*>|<!--.*?-->", re.I | re.S)
 _LINE_BREAK = re.compile(r"</?(?:br|div|p|li|ul|ol|tr|h[1-6])\b[^>]*>", re.I)
 _TAG = re.compile(r"<[^>]*>")
+# Anki's audio references: they play on the card, but a model or voice would read
+# the file name.
+_SOUND_TAG = re.compile(r"\[sound:[^\]]*\]")
 
 
 def html_to_text(value: str) -> str:
     """Field HTML as the text a reader sees: tags gone, entities decoded, one line per
-    block, so list items and divs don't run together."""
-    text = _HIDDEN_CONTENT.sub("", value)
+    block, so list items and divs don't run together. Sound tags go too."""
+    text = _SOUND_TAG.sub("", _HIDDEN_CONTENT.sub("", value))
     text = _LINE_BREAK.sub("\n", text)
     # Anki's editor writes &nbsp; for ordinary spaces.
     text = html.unescape(_TAG.sub("", text)).replace("\xa0", " ")
     lines = (line.strip() for line in text.splitlines())
     return "\n".join(line for line in lines if line)
+
+
+def strip_sound_tags(value: str) -> str:
+    """A field value without its Anki sound tags, for input that keeps its HTML."""
+    return _SOUND_TAG.sub("", value).strip()
 
 
 def get_empty_prompt_fields(prompt: str, note: Note, strip_html: bool) -> list[str]:
@@ -65,7 +73,8 @@ def get_empty_prompt_fields(prompt: str, note: Note, strip_html: bool) -> list[s
 
 def interpolate_prompt(prompt: str, note: Note, strip_html: bool) -> Optional[str]:
     """Interpolates a prompt. Returns none if required source fields are empty.
-    With strip_html, field values go in as plain text (`html_to_text`)."""
+    With strip_html, field values go in as plain text (`html_to_text`). Sound tags
+    never go in, so a field holding only one counts as empty."""
     fields = get_prompt_fields(prompt)
     if not fields:
         return prompt
@@ -86,4 +95,6 @@ def _get_prompt_field_values(
 ) -> list[str]:
     all_note_fields = to_lowercase_dict(note)  # type: ignore[arg-type]
     values = [all_note_fields.get(field, "") for field in fields]
-    return [html_to_text(value) for value in values] if strip_html else values
+    if strip_html:
+        return [html_to_text(value) for value in values]
+    return [strip_sound_tags(value) for value in values]

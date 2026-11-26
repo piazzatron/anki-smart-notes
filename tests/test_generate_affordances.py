@@ -143,6 +143,7 @@ def test_notes_resolve_by_their_last_selected_card(
         ("word", True, False, {"back", "audio"}),
         # Markup alone is empty, so nothing has an input.
         ("<br>", True, False, set()),
+        ("[sound:word.mp3]", True, False, set()),
         # A disabled Back doesn't generate in a batch, so the voice has nothing
         # to read; targeting the voice fills Back first.
         ("word", False, False, set()),
