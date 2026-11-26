@@ -73,6 +73,7 @@ from .ui.generate_affordances import (
     fields_regenerated_with,
     generate_from_banner,
     is_editor,
+    missing_inputs_message,
     on_add_cards_did_change_deck,
     on_operation_did_execute as on_banner_operation_did_execute,
     refresh_banner,
@@ -252,13 +253,15 @@ def _generate_editor_field(
     def generate(card: Card) -> None:
         note = card.note()
         field_names = note.keys()
-        if (
-            not mw
-            or addon_files.changing
-            or field_index >= len(field_names)
-            or not ensure_generation_available(editor_surface(note))
-        ):
+        if not mw or addon_files.changing or field_index >= len(field_names):
             set_editor_busy(e, False)
+            return
+        message = missing_inputs_message(card, field_names[field_index])
+        if message or not ensure_generation_available(editor_surface(note)):
+            # Before the popup, which waits for OK, so the button doesn't read Generating.
+            set_editor_busy(e, False)
+            if message:
+                show_message_box(message)
             return
 
         original_fields = [note[name] for name in note.keys()]  # noqa: SIM118

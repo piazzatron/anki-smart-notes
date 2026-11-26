@@ -31,8 +31,9 @@ from ..generation_events import editor_surface, record_editor_generation
 from ..note_proccessor import NoteProcessor
 from ..telemetry import track_click
 from .custom_prompt import CustomImagePrompt, CustomTextPrompt, CustomTTSPrompt
-from .generate_affordances import show_generated_note
+from .generate_affordances import missing_inputs_message, show_generated_note
 from .i18n import native_action_text
+from .ui_utils import show_message_box
 
 
 class FieldMenu:
@@ -86,6 +87,10 @@ class FieldMenu:
             track_click("field_menu.generate")
             note = self.card.note()
             original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
+            message = missing_inputs_message(self.card, self.field_upper)
+            if message:
+                show_message_box(message)
+                return
             if not ensure_generation_available(editor_surface(note)):
                 return
 

@@ -40,6 +40,7 @@ from src.services.smart_field_service import smart_field_service
 from src.ui.generate_affordances import (
     SelectionActions,
     fillable_smart_fields,
+    missing_inputs,
     refresh_banner,
     refresh_editor,
     selection_actions,
@@ -162,6 +163,31 @@ def test_fillable_fields_need_an_input_with_text_or_one_generated_first(
     )
 
     assert fillable == expected
+
+
+@pytest.mark.parametrize(
+    ("target", "front", "back", "expected"),
+    [
+        # A filled field whose input is empty would regenerate nothing.
+        ("back", "", "old", ["front"]),
+        ("back", "<br>", "old", ["front"]),
+        ("back", "", "", ["front"]),
+        ("back", "word", "old", []),
+        # An empty input that a generation fills first doesn't block.
+        ("audio", "word", "", []),
+        ("audio", "", "", ["back"]),
+        ("audio", "", "old", []),
+    ],
+)
+def test_missing_inputs_block_generating_a_field_filled_or_not(
+    target: str, front: str, back: str, expected: list[str]
+) -> None:
+    add_smart_field("Back")
+    add_voice_field("Audio", "back")
+
+    values = {"front": front, "back": back, "audio": "x"}
+
+    assert missing_inputs(values, smart_fields(), target) == expected
 
 
 @pytest.mark.parametrize(
@@ -338,6 +364,10 @@ def test_one_note_counts_the_fields_each_button_fills() -> None:
 
     # Back can fill; Back and Audio regenerate; disabled Extra counts for neither.
     assert (actions.generate_count, actions.regenerate_count) == (1, 2)
+
+    # With Front empty, neither has anything to regenerate from.
+    blocked = note_actions({**values, "front": "", "back": "old"}, smart_fields())
+    assert (blocked.regenerate_count, blocked.can_regenerate) == (0, False)
 
 
 @pytest.mark.parametrize(

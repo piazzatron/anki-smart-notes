@@ -58,7 +58,11 @@ from aqt.theme import theme_manager
 
 from .. import addon_files
 from ..dag import generate_fields_dag
-from ..generation_events import record_editor_generation
+from ..generation_events import (
+    editor_surface,
+    record_editor_generation,
+    track_skipped,
+)
 from ..logger import logger
 from ..models.smart_fields import SmartField, TTSSmartFieldSettings
 from ..prompt_fields import get_prompt_fields
@@ -139,6 +143,44 @@ def fillable_smart_fields(
         fillable |= added
 
 
+def missing_inputs(
+    values: dict[str, str], smart_fields: Sequence[SmartField], target: str
+) -> list[str]:
+    """The lowercase fields that `target`'s Smart Field reads, when none has
+    text and no generation fills one first, so it would generate nothing, filled
+    or not. Empty when it can generate. `values` maps lowercase field names to
+    values."""
+    name = target.lower()
+    smart_field = next(
+        (f for f in smart_fields if f.target_field_name.lower() == name), None
+    )
+    if smart_field is None or name in fillable_smart_fields(
+        {**values, name: ""}, smart_fields, include_manual=True
+    ):
+        return []
+    return smart_field_inputs(smart_field)
+
+
+def missing_inputs_message(card: Card, target: str) -> Optional[str]:
+    """When `target`'s Smart Field can't generate on the card's note because its
+    inputs are empty, records the skip and returns the popup naming the fields to
+    fill first."""
+    note = card.note()
+    smart_fields = smart_field_service.get_smart_fields_for_note(
+        note.mid, card.did, include_global=True
+    )
+    values = {name.lower(): value for name, value in note.items()}
+    missing = missing_inputs(values, smart_fields, target)
+    if not missing:
+        return None
+
+    names = {name.lower(): name for name in note.keys()}  # noqa: SIM118
+    track_skipped("inputs_empty", editor_surface(note))
+    return native_action_text("fill_inputs_first").format(
+        field=target, fields=", ".join(names.get(f, f) for f in missing)
+    )
+
+
 @dataclass(frozen=True)
 class SelectionActions:
     """What a set of notes offers the generate banner. Only enabled Smart Fields
@@ -165,14 +207,18 @@ def note_actions(
     enabled = [f for f in smart_fields if f.enabled]
     targets = {f.target_field_name.lower() for f in enabled} & set(values)
     fillable = fillable_smart_fields(values, enabled, include_manual=False)
+    # Regenerating skips the fields whose inputs are empty.
+    regenerable = [
+        name for name in targets if not missing_inputs(values, enabled, name)
+    ]
     return SelectionActions(
         note_count=1,
         has_smart_fields=bool(targets),
         has_empty=any(not values[name] for name in targets),
         can_generate=bool(fillable),
-        can_regenerate=any(values[name] for name in targets),
+        can_regenerate=any(values[name] for name in regenerable),
         generate_count=len(fillable),
-        regenerate_count=len(targets),
+        regenerate_count=len(regenerable),
     )
 
 
@@ -713,16 +759,17 @@ _EDITOR_CUES_JS = """
         color: var(--fg); background: var(--button-bg);
         border: 1px solid var(--border); border-bottom-color: var(--shadow);
       }
-      button.sn-gen:hover:enabled { border-color: var(--button-hover-border); }
+      button.sn-gen:hover:enabled:not(.sn-blocked) { border-color: var(--button-hover-border); }
       /* In dark mode Anki's button colours sit too close to the editor's. */
       .night-mode button.sn-gen { background: #45454a; border-color: #5e5e63; }
-      .night-mode button.sn-gen:hover:enabled { background: #505055; border-color: #6e6e74; }
+      .night-mode button.sn-gen:hover:enabled:not(.sn-blocked) { background: #505055; border-color: #6e6e74; }
       /* Pressed: sinks a little, like Anki's own buttons. */
-      button.sn-gen:active:enabled {
+      button.sn-gen:active:enabled:not(.sn-blocked) {
         transform: translateY(1px); filter: brightness(0.9);
         box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
       }
       button.sn-gen:disabled { opacity: 0.45; cursor: not-allowed; }
+      button.sn-gen.sn-blocked { opacity: 0.45; }
       /* Draws the eye when the first-field guide opens the Browser here. */
       button.sn-gen.sn-pulse { animation: sn-pulse 1s ease-in-out 3; }
       @keyframes sn-pulse {
@@ -740,7 +787,7 @@ _EDITOR_CUES_JS = """
       /* Action icons are yellow, like the ✨ emoji, while they're clickable. */
       button.sn-gen svg { width: 14px; height: 14px; fill: #f59e0b; }
       .night-mode button.sn-gen svg { fill: #fbbf24; }
-      button.sn-gen:disabled svg { fill: var(--fg-subtle); }
+      button.sn-gen:disabled svg, button.sn-gen.sn-blocked svg { fill: var(--fg-subtle); }
     `;
     document.head.appendChild(style);
   }
@@ -764,6 +811,7 @@ _EDITOR_CUES_JS = """
       button.tabIndex = -1;
       button.title = field.title;
       button.disabled = !field.enabled || field.working;
+      button.classList.toggle("sn-blocked", field.blocked);
       const icon = field.empty ? SPARKLE_ICON : REFRESH_ICON;
       // Redraws restart the pulse where it was, so it plays through once.
       if (field.pulse !== null) {
@@ -1331,16 +1379,14 @@ def _draw_editor(
     for index, (name, value) in enumerate(zip(names, values)):
         if name.lower() not in smart_field_names:
             continue
-        if value:
-            enabled = True
+        # A field whose inputs are empty looks disabled, but a click explains why.
+        blocked = bool(missing_inputs(values_by_name, smart_fields, name))
+        if blocked:
+            title = native_action_text("field_inputs_empty_tip")
+        elif value:
             title = native_action_text("regenerate_field_tip").format(field=name)
         else:
-            enabled = name.lower() in fillable
-            title = (
-                native_action_text("generate_field_tip").format(field=name)
-                if enabled
-                else native_action_text("field_inputs_empty_tip")
-            )
+            title = native_action_text("generate_field_tip").format(field=name)
         is_working = (
             (isinstance(working, frozenset) and index in working)
             or working == "all"
@@ -1350,7 +1396,8 @@ def _draw_editor(
             {
                 "index": index,
                 "empty": not value,
-                "enabled": enabled and working is None,
+                "enabled": working is None,
+                "blocked": blocked,
                 "working": is_working,
                 "pulse": pulse_ms if name.lower() == pulse_field else None,
                 "title": title,

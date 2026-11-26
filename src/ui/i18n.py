@@ -43,6 +43,7 @@ NativeActionKey = Literal[
     "nothing_to_regenerate_tip",
     "generate_field_tip",
     "field_inputs_empty_tip",
+    "fill_inputs_first",
     "regenerate_field_tip",
     "generate_now",
     "generating",
