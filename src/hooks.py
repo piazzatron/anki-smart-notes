@@ -466,8 +466,9 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     action.triggered.connect(lambda _: open_from_menu())
     menu.addAction(action)
+    menu.addSeparator()
 
-    feedback_action = QAction("Feature request / bug report", parent)
+    feedback_action = QAction("Submit Bug / Feature Request", parent)
     feedback_action.setObjectName("smartNotesFeedback")
 
     def open_feedback_from_menu() -> None:
