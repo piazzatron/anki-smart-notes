@@ -192,9 +192,9 @@ launch-anki-with-logs () {
     --args "$@" &
   local ANKI_OPEN_PID=$!
 
-  # Keep Ctrl+C behavior predictable for both main and sandbox launchers: stop
-  # the app process and the tailer instead of leaving either behind.
-  trap "stop-running-anki; kill $TAIL_PID 2>/dev/null; exit" INT TERM
+  # Ctrl+C tells Anki to quit and stops the tailer without waiting for Anki, so the
+  # prompt comes back at once; the next launch's stop-running-anki waits out a slow quit.
+  trap "kill \$(find-anki-main-pids) $TAIL_PID 2>/dev/null; exit" INT TERM
 
   wait "$ANKI_OPEN_PID"
   local EXIT_CODE=$?
@@ -210,8 +210,9 @@ launch-anki-with-logs () {
 # The installed add-on (1531888719) is disabled for the run: loaded beside the copy
 # under test, its Sentry reports that copy's errors as production events, since both
 # log to the "smart_notes" logger and its filter accepts any "smart-notes" path.
-# On exit it's re-enabled and the main profile's link removed, so a normal Anki
-# launch afterwards loads only the installed add-on.
+# It stays disabled after the run, and the main profile keeps its link to the dev copy,
+# so Ctrl+C doesn't wait on cleanup: re-enable it in Anki's add-on manager (and remove
+# the smart-notes link) to go back to the released add-on.
 launch-anki-main () {
    local MAIN_ADDONS=~/Library/Application\ Support/Anki2/addons21
    local INSTALLED_META="$MAIN_ADDONS/1531888719/meta.json"
@@ -219,8 +220,7 @@ launch-anki-main () {
 
    if [ -f "$INSTALLED_META" ] && jq -e '.disabled != true' "$INSTALLED_META" > /dev/null; then
      jq '.disabled = true' "$INSTALLED_META" > /tmp/meta_tmp.json && cat /tmp/meta_tmp.json > "$INSTALLED_META"
-     echo "Disabled the installed Smart Notes (1531888719) for this run"
-     trap "jq '.disabled = false' \"$INSTALLED_META\" > /tmp/meta_tmp.json && cat /tmp/meta_tmp.json > \"$INSTALLED_META\"; rm -f \"$MAIN_ADDONS/smart-notes\"; echo 'Re-enabled the installed Smart Notes'" EXIT
+     echo "Disabled the installed Smart Notes (1531888719); re-enable it in Anki's add-on manager"
    fi
 
    # Main and sandbox launches intentionally share the same LaunchServices/log
@@ -244,7 +244,7 @@ launch-anki-sandbox () {
   local ANKI_LAUNCH_PID=$!
 
   # Ensure Anki is killed on Ctrl+C
-  trap "stop-running-anki; exit" INT TERM
+  trap "kill \$(find-anki-main-pids) 2>/dev/null; exit" INT TERM
 
   # Wait for meta.json to appear (Anki creates it on load)
   echo "Waiting for Anki to create meta.json..."
