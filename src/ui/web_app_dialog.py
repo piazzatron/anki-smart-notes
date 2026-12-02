@@ -20,6 +20,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 from typing import Optional
 
 from aqt.qt import (
+    QColor,
     QDialog,
     QUrl,
     QVBoxLayout,
@@ -35,6 +36,9 @@ from ..logger import logger
 PREFERRED_DIALOG_WIDTH = 1100
 PREFERRED_DIALOG_HEIGHT = 800
 MAX_SCREEN_USAGE_RATIO = 0.9
+# The web app's --color-canvas. QtWebEngine paints white until the page's first
+# paint, so the window and webview start in the app's color to avoid a flash.
+CANVAS_COLOR = "#100f12"
 
 
 class WebAppDialog(QDialog):
@@ -45,6 +49,7 @@ class WebAppDialog(QDialog):
     def __init__(self, url: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Smart Notes")
+        self.setStyleSheet(f"QDialog {{ background: {CANVAS_COLOR}; }}")
         screen = self.screen()
         if screen is None:
             raise RuntimeError("Smart Notes dialog screen is unavailable")
@@ -130,7 +135,9 @@ class _SmartNotesWebView(QWebEngineView):
     def __init__(self, app_url: QUrl, parent: QWidget) -> None:
         super().__init__(parent)
         self._app_url = app_url
-        self.setPage(_SmartNotesWebPage(app_url, self))
+        page = _SmartNotesWebPage(app_url, self)
+        page.setBackgroundColor(QColor(CANVAS_COLOR))
+        self.setPage(page)
 
     def createWindow(self, type: QWebEnginePage.WebWindowType) -> QWebEngineView:
         return _SmartNotesWebView(self._app_url, self)
