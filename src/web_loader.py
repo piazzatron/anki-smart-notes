@@ -31,10 +31,12 @@ from typing import Any, Optional
 
 import aiohttp
 
+from . import env
 from .constants import get_server_url
 from .database import get_user_files_path
 from .logger import logger
 from .utils import get_version
+from .web_catalog import load_web_catalog
 
 # Downloaded builds, one folder per build number. Anki keeps user_files across
 # add-on updates.
@@ -42,6 +44,9 @@ WEB_BUILDS_DIR = Path(get_user_files_path("web"))
 # A build made from source beside the add-on, which only a development
 # checkout has. It's served instead of a downloaded one.
 LOCAL_BUILD_DIR = Path(__file__).parent / "web" / "static"
+# A development window loads Vite from the repo, so the add-on reads the web
+# app's catalog files from there too.
+REPO_CATALOG_DIR = Path(__file__).resolve().parents[2] / "web" / "src" / "catalog"
 # What the window shows until the first build has downloaded.
 LOADING_PAGE = Path(__file__).parent / "web" / "loading.html"
 
@@ -159,6 +164,7 @@ class WebLoader:
         ever changes here, never under an open window."""
         if (LOCAL_BUILD_DIR / "index.html").exists():
             self.serving_dir = LOCAL_BUILD_DIR
+            load_web_catalog(self.catalog_folder())
             return
 
         builds = installed_builds(WEB_BUILDS_DIR)
@@ -238,6 +244,17 @@ class WebLoader:
         self._serve(self._choose(installed_builds(WEB_BUILDS_DIR)))
         return True
 
+    def catalog_folder(self) -> Optional[Path]:
+        """The web app's catalog files the add-on reads (`web_catalog.py`): the
+        ones of the build a window is served, or would be at startup, before any
+        window has opened. None when no build has downloaded yet."""
+        if env.environment == "DEV" and not self.served_in_dev:
+            return REPO_CATALOG_DIR
+        build = self.serving_dir or getattr(
+            self._choose(installed_builds(WEB_BUILDS_DIR)), "path", None
+        )
+        return build / "catalog" if build else None
+
     def loading_shown(self) -> None:
         """A window is showing the loading page."""
         if self.loading_since is None:
@@ -273,6 +290,16 @@ class WebLoader:
             return
         self.serving_dir = build.path
         self.serving_build = build.number
+        # Every switch of build, a fresh install's first download included,
+        # brings that build's catalog with it.
+        load_web_catalog(self.catalog_folder())
+        if not (build.path / "catalog" / "voices.json").exists():
+            # A build from before the catalog files reads its model and voice
+            # lists from the add-on, which no longer sends them, so its pickers
+            # never load. Withdrawing builds back that far causes this.
+            logger.error(
+                f"Serving web build {build.number}, which has no catalog files"
+            )
         # Imported here: sentry imports the API client, which imports this.
         from .sentry import sentry
 

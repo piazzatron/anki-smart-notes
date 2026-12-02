@@ -24,7 +24,6 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 from ...constants import GLOBAL_DECK_ID
 from .builders import (
-    build_catalog,
     build_generation_defaults,
     build_note_search_result,
     build_note_types_described,
@@ -32,17 +31,14 @@ from .builders import (
     build_selection_cleared,
     build_settings,
     build_state,
-    build_voice_catalog,
 )
 from .models import (
-    CHAT_REASONING_LEVELS,
     NoteSearchResultDto,
     NoteTypesDescribeResultDto,
     PromptGenerateRequest,
     SettingsDto,
     SmartFieldDto,
     StateDto,
-    VoiceCatalogDto,
 )
 from .parsers import (
     parse_account_refresh,
@@ -73,15 +69,12 @@ from .parsers import (
 
 __all__ = [
     "GLOBAL_DECK_ID",
-    "CHAT_REASONING_LEVELS",
     "NoteSearchResultDto",
     "NoteTypesDescribeResultDto",
     "PromptGenerateRequest",
     "SettingsDto",
     "SmartFieldDto",
     "StateDto",
-    "VoiceCatalogDto",
-    "build_catalog",
     "build_generation_defaults",
     "build_note_search_result",
     "build_note_types_described",
@@ -89,7 +82,6 @@ __all__ = [
     "build_selection_cleared",
     "build_settings",
     "build_state",
-    "build_voice_catalog",
     "parse_account_refresh",
     "parse_auth_exchange_code",
     "parse_auth_logout",

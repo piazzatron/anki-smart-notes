@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any
 
 from ...config import config
 from ...constants import GLOBAL_DECK_ID
-from ...models import image_provider_model_map, provider_model_map
 from ...models.smart_fields import (
     ChatSmartFieldSettings,
     GenerationDefaults,
@@ -31,9 +30,7 @@ from ...models.smart_fields import (
     TTSSmartFieldSettings,
 )
 from ...utils import GENERATIONS_BEFORE_REVIEW_OFFER
-from ...voice_catalog import get_voice_catalog
 from .models import (
-    CHAT_REASONING_LEVELS,
     AccountDto,
     ChatGenerationSettingsDto,
     ChatSmartFieldDto,
@@ -56,8 +53,6 @@ from .models import (
     TTSGenerationSettingsDto,
     TTSSmartFieldDto,
     TTSSmartFieldSettingsDto,
-    VoiceCatalogDto,
-    VoiceCatalogItemDto,
 )
 
 if TYPE_CHECKING:
@@ -173,47 +168,6 @@ def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
         didSeeFreePlanWelcome=config.did_see_free_plan_welcome,
         didSeeGeneratedPromptTip=config.did_see_generated_prompt_tip,
         prefersWritingPrompts=config.prefers_writing_prompts,
-    )
-
-
-def build_catalog() -> dict[str, Any]:
-    """Static model facts sent once when an SSE connection is established."""
-    return {
-        "chat": {
-            "providers": list(provider_model_map),
-            "models": [
-                {"id": model, "provider": provider}
-                for provider, models in provider_model_map.items()
-                for model in models
-            ],
-            "reasoningLevels": CHAT_REASONING_LEVELS,
-        },
-        "image": {
-            "providers": list(image_provider_model_map),
-            "models": [
-                {"id": model, "provider": provider}
-                for provider, models in image_provider_model_map.items()
-                for model in models
-            ],
-        },
-    }
-
-
-def build_voice_catalog() -> VoiceCatalogDto:
-    """Large, static voice reference loaded lazily by the voice screen."""
-    return VoiceCatalogDto(
-        voices=[
-            VoiceCatalogItemDto(
-                provider=voice["provider"],
-                voiceId=voice["voice_id"],
-                model=voice["model"],
-                name=voice["name"],
-                gender=voice["gender"],
-                language=voice["language"],
-                priceTier=voice["price_tier"],
-            )
-            for voice in get_voice_catalog()
-        ],
     )
 
 

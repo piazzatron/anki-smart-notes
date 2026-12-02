@@ -56,8 +56,8 @@ from ..utils.notes_utils import (
     get_note_type_id,
     get_valid_fields_for_prompt,
 )
-from ..voice_catalog import is_voice_allowed
 from ..web_app import open_web_app
+from ..web_catalog import is_voice_allowed
 from .chat_options import ChatOptions
 from .image_displayer import ImageDisplayer
 from .image_options import ImageOptions

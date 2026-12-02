@@ -182,7 +182,6 @@ class LocalServer:
         app.router.add_get("/connect.gif", self._handle_connect_gif)
         app.router.add_get("/api/events", self._handle_events)
         app.router.add_post("/api/command", self._handle_command)
-        app.router.add_get("/app/voice-catalog.json", self._handle_voice_catalog)
         app.router.add_get("/app", self._handle_app_index)
         app.router.add_get("/app/", self._handle_app_index)
         app.router.add_get("/app/{path:.+}", self._handle_app_file)
@@ -449,7 +448,6 @@ class LocalServer:
             # The snapshot is the head of the stream: clients build their
             # entire model from this connection, so no read endpoints exist.
             await self._send_state(response)
-            await self._send_catalog(response)
 
             while True:
                 # Drain the queue as a batch and coalesce: only the newest
@@ -507,11 +505,6 @@ class LocalServer:
             None, lambda: _run_on_main_sync(build)
         )
         await response.write(f"event: state\ndata: {json.dumps(state)}\n\n".encode())
-
-    async def _send_catalog(self, response: web.StreamResponse) -> None:
-        await response.write(
-            f"event: catalog\ndata: {json.dumps(dto.build_catalog())}\n\n".encode()
-        )
 
     async def _handle_command(self, request: web.Request) -> web.Response:
         # Commands return only ack/validation errors: clients learn the new
@@ -599,9 +592,6 @@ class LocalServer:
         web_loader.loading_retries += 1
         threading.Thread(target=web_loader.check, daemon=True).start()
         return web.Response()
-
-    async def _handle_voice_catalog(self, request: web.Request) -> web.Response:
-        return web.json_response(dto.build_voice_catalog())
 
 
 # -- Command dispatch: wire payload → dto parse → service call. Each runner

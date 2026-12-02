@@ -455,20 +455,6 @@ def test_build_settings_seeds_the_prompt_mode_once(monkeypatch, smart_fields, ex
     assert config.prefers_writing_prompts is expected
 
 
-def test_build_catalog_shape():
-    catalog = dto.build_catalog()
-
-    assert catalog
-    for modality in (catalog["chat"], catalog["image"]):
-        assert {"providers", "models"} <= modality.keys()
-        assert modality["providers"]
-        assert modality["models"]
-        assert all({"id", "provider"} <= model.keys() for model in modality["models"])
-        assert all(
-            model["provider"] in modality["providers"] for model in modality["models"]
-        )
-
-
 def test_build_selection_changed():
     note = MockNote({"Front": "dog", "Back": ""}, note_id=42)
 
@@ -995,21 +981,6 @@ def test_parse_tts_prompt_test_parses_card_and_settings():
         }
     )
     assert without_card.card_id is None
-
-
-def test_build_voice_catalog_uses_wire_names():
-    catalog = dto.build_voice_catalog()
-
-    assert catalog["voices"]
-    assert set(catalog["voices"][0]) == {
-        "provider",
-        "voiceId",
-        "model",
-        "name",
-        "gender",
-        "language",
-        "priceTier",
-    }
 
 
 # -- republish_state --

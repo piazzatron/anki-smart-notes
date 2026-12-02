@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Literal, Optional, TypedDict, cast
 from .models import TTSModels, TTSProviders
 from .models.smart_fields import TTSGenerationSettings
 from .utils import load_file
+from .web_catalog import is_voice_allowed
 
 if TYPE_CHECKING:
     from .subscription_provider import VoiceRule
@@ -90,19 +91,6 @@ def get_voice_catalog() -> list[TTSVoice]:
         *_get_azure_voices(),
         *_get_voicevox_voices(),
     ]
-
-
-def is_voice_allowed(
-    voice: TTSGenerationSettings, rules: Optional[list["VoiceRule"]]
-) -> bool:
-    """Whether a plan with these voice rules can use a voice. None allows every
-    voice."""
-    return rules is None or any(
-        rule["provider"] == voice.provider
-        and rule["model"] == voice.model
-        and rule["voiceIdIncludes"] in voice.voice_id
-        for rule in rules
-    )
 
 
 def plan_voice(

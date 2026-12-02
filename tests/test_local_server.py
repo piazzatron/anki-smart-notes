@@ -51,7 +51,6 @@ def _make_app(server=None):
     app.router.add_get("/connect.gif", server._handle_connect_gif)
     app.router.add_get("/api/events", server._handle_events)
     app.router.add_post("/api/command", server._handle_command)
-    app.router.add_get("/app/voice-catalog.json", server._handle_voice_catalog)
     return app
 
 
@@ -266,7 +265,6 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
     from src.web import dto
 
     fake_state = {"smartFields": []}
-    fake_catalog = {"chat": {}, "image": {}}
     fake_defaults = MagicMock()
     fake_note_types = [(1, "Basic", ["Front", "Back"])]
     fake_decks = {1: "Default"}
@@ -308,7 +306,6 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
     monkeypatch.setattr(src.local_server, "get_times_used", lambda: 3)
     monkeypatch.setattr(dto, "build_state", build_state)
     monkeypatch.setattr(dto, "build_settings", lambda _smart_fields: fake_settings)
-    monkeypatch.setattr(dto, "build_catalog", lambda: fake_catalog)
     monkeypatch.setattr(src.local_server, "get_version", lambda: "2.23.9")
 
     server = _make_server()
@@ -336,10 +333,6 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
             app_version="2.23.9",
             install_id="test-install-id",
         )
-
-        event = await _read_sse_event(resp)
-        assert event["event"] == "catalog"
-        assert json.loads(event["data"]) == fake_catalog
 
         # Ephemeral events are forwarded with their payload.
         event_bus.publish(BrowserSelectionChanged({"note": None, "count": 2}))
@@ -954,23 +947,6 @@ async def test_image_test_command_returns_ephemeral_result(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_voice_catalog_is_available_without_api_token(monkeypatch):
-    import src.local_server
-
-    monkeypatch.setattr(
-        src.local_server.dto,
-        "build_voice_catalog",
-        lambda: {"voices": [{"name": "Alloy"}]},
-    )
-
-    async with TestClient(TestServer(_make_app())) as client:
-        resp = await client.get("/app/voice-catalog.json")
-
-        assert resp.status == 200
-        assert (await resp.json())["voices"] == [{"name": "Alloy"}]
-
-
-@pytest.mark.asyncio
 async def test_open_browser_command_dispatch(monkeypatch):
     import src.local_server
 
@@ -1177,7 +1153,6 @@ async def test_window_load_records_app_requests_until_the_event_stream_opens(
         pass
 
     monkeypatch.setattr(server, "_send_state", no_snapshot)
-    monkeypatch.setattr(server, "_send_catalog", no_snapshot)
     load = server.watch_window_load()
 
     async with TestClient(TestServer(server._build_app())) as client:

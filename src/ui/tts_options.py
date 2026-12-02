@@ -56,10 +56,10 @@ from ..voice_catalog import (
     ALL_LANGUAGES as ALL,
     TTSVoice as TTSMeta,
     get_voice_catalog,
-    is_voice_allowed,
     plan_voice,
     settings_of,
 )
+from ..web_catalog import is_voice_allowed
 from .reactive_combo_box import ReactiveComboBox
 from .reactive_edit_text import ReactiveEditText
 from .reactive_line_edit import ReactiveLineEdit

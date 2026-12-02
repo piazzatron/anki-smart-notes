@@ -65,7 +65,7 @@ from .prompt_helpers import (
 )
 from .tts_provider import TTSProvider, tts_provider
 from .utils.notes_utils import get_chained_ai_fields, get_note_type
-from .voice_catalog import get_voice_catalog, plan_voice
+from .web_catalog import plan_voice
 
 
 class FieldResolver:
@@ -111,9 +111,10 @@ class FieldResolver:
                 node.skip_reason = "locked_app"
                 return None
 
-            # A plan that limits voices (the free plan) reads the field with an
-            # allowed voice in its language instead, leaving the saved voice for
-            # when the user upgrades. With none in that language, skip quietly.
+            # A plan that limits voices (the free plan) reads the field with its
+            # free voice for that language instead, leaving the saved voice for
+            # when the user upgrades. Before any web build has downloaded there's
+            # no free voice list, so skip quietly.
             voice = plan_voice(
                 TTSGenerationSettings(
                     provider=settings.provider,
@@ -121,7 +122,6 @@ class FieldResolver:
                     voice_id=settings.voice_id,
                 ),
                 allowed_voices(),
-                get_voice_catalog(),
             )
             if voice is None:
                 logger.debug(f"Skipping TTS field {node.field}: voice not on plan")

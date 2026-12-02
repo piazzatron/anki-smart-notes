@@ -94,6 +94,7 @@ from .web_app import (
     open_web_app,
     stop_local_server,
 )
+from .web_catalog import load_web_catalog
 from .web_loader import web_loader
 
 _review_time_evaluator: Optional[ReviewTimeEvaluator] = None
@@ -425,6 +426,7 @@ def on_main_window(processor: NoteProcessor):
         return
 
     run_migrations()
+    load_web_catalog(web_loader.catalog_folder())
 
     mw.form.menubar.addMenu(_smart_notes_menu(mw, "main"))
     # On macOS the menu bar belongs to the focused window. Windows without one of

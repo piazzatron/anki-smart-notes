@@ -22,11 +22,16 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from typing import cast
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from fixtures import FREE_PLAN_VOICES
 
 import src.local_server
+from src.models.smart_fields import TTSGenerationSettings
+from src.subscription_provider import VoiceRule
+from src.web_catalog import plan_voice
 from src.web_loader import (
     WebLoader,
     install_build,
@@ -119,6 +124,65 @@ def test_check_for_updates_switches_only_to_a_build_not_already_served(
     loader.target = 2
     assert loader.apply_update() is True
     assert loader.serving_dir == tmp_path / "2"
+
+
+def test_a_fresh_install_reads_the_catalog_of_its_first_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    builds_dir = tmp_path / "web"
+    monkeypatch.setattr("src.web_loader.get_version", lambda: "2.29.0")
+    monkeypatch.setattr("src.web_loader.WEB_BUILDS_DIR", builds_dir)
+    monkeypatch.setattr("src.web_loader.LOCAL_BUILD_DIR", tmp_path / "no-local-build")
+    monkeypatch.setattr("src.web_loader.env.environment", "PROD")
+    monkeypatch.setattr("src.web_loader._track", lambda *_: None)
+    free = {"provider": "google", "model": "standard", "voiceId": "en-US-Standard-C"}
+    zip_bytes = _zip(
+        {
+            "build.json": json.dumps({"build": 7, "minPlugin": "2.0.0"}),
+            "index.html": "<html></html>",
+            "catalog/voices.json": "[]",
+            "catalog/free-voices.json": json.dumps(
+                {"fallback": {"Male": free, "Female": free}, "languages": {}}
+            ),
+        }
+    )
+    latest = {"build": 7, "url": "zip", "sha256": hashlib.sha256(zip_bytes).hexdigest()}
+
+    async def get(url: str, **_: str) -> bytes:
+        return zip_bytes if url == "zip" else json.dumps(latest).encode()
+
+    monkeypatch.setattr("src.web_loader._get", get)
+    loader = WebLoader()
+    # The window opens on the loading page, with no catalog yet.
+    loader.select_for_window()
+    paid = TTSGenerationSettings(
+        provider="google", model="chirp", voice_id="en-US-Chirp3-HD-Charon"
+    )
+    rules = cast(list[VoiceRule], FREE_PLAN_VOICES)
+
+    loader.check()
+
+    voice = plan_voice(paid, rules)
+    assert voice is not None
+    assert voice.voice_id == "en-US-Standard-C"
+
+
+def test_serving_a_build_without_catalog_files_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("src.web_loader.get_version", lambda: "2.29.0")
+    monkeypatch.setattr("src.web_loader.WEB_BUILDS_DIR", tmp_path)
+    monkeypatch.setattr("src.web_loader.LOCAL_BUILD_DIR", tmp_path / "no-local-build")
+    monkeypatch.setattr("src.web_loader.env.environment", "PROD")
+    monkeypatch.setattr("src.web_loader.WebLoader.check", lambda self: None)
+    _install(tmp_path, 1)
+
+    WebLoader().select_for_window()
+
+    assert any(
+        record.levelname == "ERROR" and "no catalog files" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_a_download_that_doesnt_match_its_checksum_is_never_installed(

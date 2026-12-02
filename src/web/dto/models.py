@@ -37,9 +37,6 @@ if TYPE_CHECKING:
         TTSProviders,
     )
     from ...subscription_provider import PlanInfo
-    from ...voice_catalog import VoiceGender, VoicePriceTier
-
-CHAT_REASONING_LEVELS: list[ChatReasoningLevel] = ["off", "low", "high", "max"]
 
 
 # -- Outbound wire types (domain -> JSON). The client consumes these as
@@ -179,20 +176,6 @@ class StateDto(TypedDict):
     appVersion: str
     installId: str
     defaults: GenerationDefaultsDto
-
-
-class VoiceCatalogDto(TypedDict):
-    voices: list[VoiceCatalogItemDto]
-
-
-class VoiceCatalogItemDto(TypedDict):
-    provider: TTSProviders
-    voiceId: str
-    model: str
-    name: str
-    gender: VoiceGender
-    language: str
-    priceTier: VoicePriceTier
 
 
 class NoteDto(TypedDict):
