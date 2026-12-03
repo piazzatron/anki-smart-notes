@@ -17,12 +17,15 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Optional
+from typing import Any
 
-from aqt import QDialog, QDialogButtonBox, QFont, QLabel, QVBoxLayout
-
+from ..config import config
 from ..logger import logger
 from ..utils import get_version, load_file
+
+# Takeovers the main window opens on at start-up instead of a Qt dialog.
+TUTOR_INTRO_SCREEN = "tutor-intro"
+WHATS_NEW_SCREEN = "whats-new"
 
 
 def _parse_changelog() -> list[tuple[str, list[str]]]:
@@ -56,57 +59,27 @@ def is_new_major_or_minor_version(v1: str, v2: str):
     return major1 != major2 or minor1 != minor2
 
 
-class ChangeLogDialog(QDialog):
-    """Fancy version dialog that shows the changelog since the last version."""
+def build_whats_new() -> dict[str, Any]:
+    """The versions since the one the user updated from, newest first: every
+    patch release of each newer major or minor version."""
+    changelog = _parse_changelog()
+    # Without a version to compare against, just the latest minor version.
+    since = config.changelog_since or (
+        _previous_minor(changelog[0][0]) if changelog else None
+    )
+    versions = [
+        {"version": version, "changes": changes}
+        for version, changes in changelog
+        if since is None or _minor(version) > _minor(since)
+    ]
+    return {"currentVersion": get_version(), "versions": versions}
 
-    prior_version: Optional[str]
 
-    def __init__(self, prior_version: Optional[str]) -> None:
-        super().__init__()
-        self.prior_version = prior_version
-        self.setup_ui()
+def _previous_minor(version: str) -> str:
+    major, minor = _minor(version)
+    return f"{major}.{max(minor - 1, 0)}.0"
 
-    def setup_ui(self) -> None:
-        current_version = get_version()
-        change_log = _parse_changelog()
 
-        layout = QVBoxLayout()
-        self.setLayout(layout)
-        header_font = QFont()
-        header_font.setBold(True)
-        header_font.setPointSize(16)
-        bold_font = QFont()
-        bold_font.setBold(True)
-
-        header = QLabel(f"Smart Notes has updated to version {current_version}! 🥳")
-        header.setFont(header_font)
-
-        self.setWindowTitle("Smart Notes Changelog")
-
-        layout.addWidget(header)
-        cta = QLabel(
-            '<a href="https://ankiweb.net/shared/info/1531888719">Enjoying Smart Notes? Rate it on AnkiWeb to help others find it 👍</a>'
-        )
-        cta.setFont(bold_font)
-        cta.setOpenExternalLinks(True)
-        layout.addWidget(cta)
-        layout.addWidget(QLabel(""))
-
-        for i, (version, changes) in enumerate(change_log):
-            if self.prior_version and not is_new_major_or_minor_version(
-                version, self.prior_version
-            ):
-                break
-            version_label = QLabel(f"New in Version {version}:")
-            version_label.setFont(bold_font)
-            # Add spacer
-            if i > 0:
-                layout.addWidget(QLabel(""))
-            layout.addWidget(version_label)
-            for change in changes:
-                layout.addWidget(QLabel(f"• {change}"))
-
-        # Add standard OK button
-        standard_buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-        standard_buttons.accepted.connect(self.accept)
-        layout.addWidget(standard_buttons)
+def _minor(version: str) -> tuple[int, int]:
+    major, minor, _ = version.split(".")
+    return int(major), int(minor)

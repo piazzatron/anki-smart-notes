@@ -39,8 +39,13 @@ def generate_fields_dag(
     smart_fields: list[SmartField],
     overwrite_fields: bool,
     target_field: Optional[str] = None,
+    downstream_of: Optional[str] = None,
 ) -> dict[str, FieldNode]:
-    """Generates a directed acyclic graph of prompts for a note, or a subset of that graph if a target_fields list is passed. Returns a mapping of field -> PromptNode"""
+    """Generates a directed acyclic graph of prompts for a note, or a subset of that graph if a target_fields list is passed. Returns a mapping of field -> PromptNode
+
+    With `downstream_of`, only the Smart Fields that read that field, directly or
+    through other Smart Fields, all overwritten: what goes stale when it changes.
+    The field itself isn't regenerated, Smart Field or not."""
     # - Generates all nodes
     # - Connects them
     # - Optionally trims them if it's target_field mode
@@ -82,6 +87,7 @@ def generate_fields_dag(
             logger.debug("Unexpectedly empty dag!")
             return dag
 
+        readers: dict[str, list[FieldNode]] = {}
         for field_name, smart_field in smart_fields_by_target.items():
             if field_name not in dag:
                 continue
@@ -97,6 +103,7 @@ def generate_fields_dag(
                 in_fields = get_prompt_fields(settings.prompt_text)
 
             for in_field in in_fields:
+                readers.setdefault(in_field, []).append(dag[field_name])
                 if in_field in dag:
                     this_node = dag[field_name]
                     depends_on = dag[in_field]
@@ -141,6 +148,25 @@ def generate_fields_dag(
             logger.debug("Generated target fields dag")
             logger.debug(trimmed)
             return trimmed
+
+        if downstream_of:
+            changed = downstream_of.lower()
+            stale: dict[str, FieldNode] = {}
+            explore = readers.get(changed, []).copy()
+            while explore:
+                cur = explore.pop()
+                if cur.field in stale or cur.field == changed:
+                    continue
+                cur.overwrite = True
+                stale[cur.field] = cur
+                explore.extend(cur.out_nodes)
+
+            # Fields outside the set keep their current values on the note, so
+            # nothing in it waits on them.
+            for node in stale.values():
+                node.in_nodes = [n for n in node.in_nodes if n.field in stale]
+                node.out_nodes = [n for n in node.out_nodes if n.field in stale]
+            return stale
 
         return dag
     except Exception as e:

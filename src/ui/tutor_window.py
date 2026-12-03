@@ -1,0 +1,159 @@
+"""
+Copyright (C) 2024 Michael Piazza
+
+This file is part of Smart Notes.
+
+Smart Notes is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Smart Notes is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
+"""
+
+from typing import Optional, Union
+
+from aqt import mw
+from aqt.qt import (
+    QCloseEvent,
+    QDockWidget,
+    QObject,
+    Qt,
+    QUrl,
+    QVBoxLayout,
+    QWidget,
+    pyqtSignal,
+)
+
+from .web_app_dialog import SmartNotesWebView
+
+TITLE = "Smart Notes Tutor"
+DOCKED_WIDTH = 420
+PREFERRED_WINDOW_WIDTH = 460
+PREFERRED_WINDOW_HEIGHT = 720
+MAX_SCREEN_USAGE_RATIO = 0.9
+
+
+class _TutorDock(QDockWidget):
+    closed = pyqtSignal()
+
+    def closeEvent(self, event: Optional[QCloseEvent]) -> None:  # noqa: N802
+        self.closed.emit()
+        super().closeEvent(event)
+
+
+class _TutorWindow(QWidget):
+    """A plain `Qt.Window` rather than a `QDialog`, so it sits alongside Anki
+    instead of always floating above it: the user studies and chats at once."""
+
+    closed = pyqtSignal()
+
+    def __init__(self) -> None:
+        super().__init__(None, Qt.WindowType.Window)
+        self.setWindowTitle(TITLE)
+        screen = self.screen()
+        if screen is not None:
+            available = screen.availableGeometry().size()
+            self.resize(
+                min(
+                    PREFERRED_WINDOW_WIDTH,
+                    int(available.width() * MAX_SCREEN_USAGE_RATIO),
+                ),
+                min(
+                    PREFERRED_WINDOW_HEIGHT,
+                    int(available.height() * MAX_SCREEN_USAGE_RATIO),
+                ),
+            )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+    def closeEvent(self, a0: Optional[QCloseEvent]) -> None:  # noqa: N802
+        self.closed.emit()
+        super().closeEvent(a0)
+
+
+class TutorWindow(QObject):
+    """The tutor: one web view, docked on the right of Anki's main window or in a
+    window of its own. Switching moves the view, so the chat carries over."""
+
+    closed = pyqtSignal()
+
+    def __init__(self, url: str, docked: bool) -> None:
+        if mw is None:
+            raise RuntimeError("The tutor needs Anki's main window")
+        super().__init__(mw)
+        self._main = mw
+        app_url = QUrl(url)
+        self._view = SmartNotesWebView(app_url, mw)
+        self._view.setUrl(app_url)
+        self._container: Optional[Union[_TutorDock, _TutorWindow]] = None
+        self.show(docked)
+
+    @property
+    def docked(self) -> bool:
+        return isinstance(self._container, _TutorDock)
+
+    def show(self, docked: bool) -> None:
+        """Shows the tutor docked or in its own window, moving it if it's in the other."""
+        if self._container is None or docked != self.docked:
+            previous = self._container
+            self._container = self._new_dock() if docked else self._new_window()
+            if previous is not None:
+                # Closing the old one only lets go of it: the tutor stays open.
+                previous.closed.disconnect()
+                previous.close()
+                previous.deleteLater()
+
+        self._container.show()
+        self._container.raise_()
+        self._container.activateWindow()
+
+    def contains(self, widget: QWidget) -> bool:
+        return self._container is not None and (
+            widget is self._container or self._container.isAncestorOf(widget)
+        )
+
+    def focus(self) -> None:
+        self._view.setFocus()
+
+    def close(self) -> None:
+        if self._container is not None:
+            self._container.close()
+
+    def _new_dock(self) -> _TutorDock:
+        dock = _TutorDock(TITLE, self._main)
+        dock.setObjectName("smartNotesTutor")
+        dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
+        # Docked or its own window is the Tutor page's choice, so no floating.
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
+        dock.setWidget(self._view)
+        # No Qt title bar: the tutor's own header has the close button.
+        dock.setTitleBarWidget(QWidget(dock))
+        dock.closed.connect(self._on_closed)
+        self._main.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+        self._main.resizeDocks([dock], [DOCKED_WIDTH], Qt.Orientation.Horizontal)
+        return dock
+
+    def _new_window(self) -> _TutorWindow:
+        window = _TutorWindow()
+        layout = window.layout()
+        if layout is not None:
+            layout.addWidget(self._view)
+        window.closed.connect(self._on_closed)
+        return window
+
+    def _on_closed(self) -> None:
+        # A closed dock or window is only hidden; left alive, every reopen would
+        # add another live page beside the old ones.
+        self.closed.emit()
+        if self._container is not None:
+            self._container.deleteLater()
+            self._container = None
+        self._view.deleteLater()
+        self.deleteLater()

@@ -34,17 +34,22 @@ import aiohttp
 from aiohttp import web
 from anki import lang
 from aqt import mw
+from aqt.qt import QApplication
 
 from . import env
 from .api_client import UserDisplayableError, api
 from .app_state import app_state
 from .config import config, get_install_id
-from .constants import SITE_URL_DEV
+from .constants import SITE_URL_DEV, WEB_APP_DEV_URL
 from .decks import deck_id_to_name_map
 from .event_bus import (
+    ActiveTargetChanged,
     BrowserSelectionChanged,
     FeedbackRequested,
+    ScreenRequested,
     StateInvalidated,
+    TutorJournalCleared,
+    TutorRecordAppended,
     UpgradeRequested,
     WebEvent,
     event_bus,
@@ -65,8 +70,18 @@ from .services.prompt_test_service import (
     run_tts_prompt_test,
 )
 from .services.smart_field_service import smart_field_service
+from .services.tutor_instructions_service import (
+    tutor_instructions_service,
+)
+from .services.tutor_journal import tutor_journal
+from .services.tutor_media import generate_media
+from .services.tutor_prompt_service import tutor_prompt_service
+from .services.tutor_settings_service import tutor_settings_service
+from .services.tutor_target_service import tutor_target_service
 from .services.usage_service import get_times_used
 from .telemetry import track_event
+from .ui import app_windows
+from .ui.changelog import build_whats_new
 from .ui.ui_utils import open_anki_browser, open_browser_on_field
 from .utils import get_version
 from .utils.notes_utils import get_note_types_with_fields
@@ -81,6 +96,72 @@ from .web_loader import LOADING_PAGE, web_loader
 # WSL port reservations also land.
 LOCAL_SERVER_PORTS = (24766, 8766)
 LOCAL_SERVER_HOST = "127.0.0.1"
+
+_local_server: Optional["LocalServer"] = None
+
+
+def ensure_local_server_started() -> "LocalServer":
+    global _local_server
+
+    # profile_did_open fires before main_window_did_init at startup, so a
+    # server usually exists already. Starting another would fail to bind and
+    # clobber _local_server with a dead instance (whose session token the
+    # webview would then use).
+    if _local_server is None:
+        _local_server = LocalServer()
+        _local_server.start()
+
+    return _local_server
+
+
+def is_local_server_started() -> bool:
+    return _local_server is not None
+
+
+def stop_local_server() -> None:
+    global _local_server
+
+    if _local_server is None:
+        return
+
+    _local_server.stop()
+    _local_server = None
+
+
+def web_app_url(screen: Optional[str] = None) -> str:
+    """The main window's URL, on a named screen when one is asked for."""
+    # Dev builds load the Vite dev server for HMR (`cli/sn up web`), unless told to
+    # load downloaded builds like a release (`cli/sn webbuild window served`).
+    if env.environment == "DEV" and not web_loader.served_in_dev:
+        return (
+            WEB_APP_DEV_URL if screen is None else f"{WEB_APP_DEV_URL}?screen={screen}"
+        )
+
+    requested_locale = (
+        lang.current_lang if config.language == "auto" else config.language
+    )
+    # The web app's matchCatalogLocale owns locale normalization and fallback.
+    return (
+        f"{_app_base_url()}"
+        f"&locale={requested_locale}"
+        f"&ankiLocale={lang.current_lang}"
+        f"{'' if screen is None else f'&screen={screen}'}"
+    )
+
+
+def tutor_url() -> str:
+    if env.environment == "DEV" and not web_loader.served_in_dev:
+        return f"{WEB_APP_DEV_URL}?screen=tutor"
+    return f"{_app_base_url()}&screen=tutor"
+
+
+def _app_base_url() -> str:
+    # Uses whichever port bound, which may be the fallback.
+    server = ensure_local_server_started()
+    return f"http://{LOCAL_SERVER_HOST}:{server.port}/app?token={server.session_token}"
+
+
+CHAT_SETTINGS_SCREEN = "tutor-settings"
 
 # The 1×1 transparent GIF /connect.gif answers with, so the site's <img> fires
 # onload.
@@ -119,6 +200,30 @@ class WindowLoad:
 
     app_requests: list[str] = field(default_factory=list)
     connected: bool = False
+
+
+def _sse_event(name: str, data: Any) -> bytes:
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+def _web_event(event: WebEvent) -> bytes:
+    """An ephemeral event on the wire. `StateInvalidated` is sent as a fresh state
+    snapshot instead."""
+    if isinstance(event, BrowserSelectionChanged):
+        return _sse_event("anki.browserSelectionChanged", event.payload)
+    if isinstance(event, ActiveTargetChanged):
+        return _sse_event("anki.activeTargetChanged", event.payload)
+    if isinstance(event, ScreenRequested):
+        return _sse_event("anki.screenRequested", {"screen": event.screen})
+    if isinstance(event, UpgradeRequested):
+        return _sse_event("ui.upgradeRequested", {"feature": event.feature})
+    if isinstance(event, FeedbackRequested):
+        return _sse_event("ui.feedbackRequested", {})
+    if isinstance(event, TutorRecordAppended):
+        return _sse_event("tutor.recordAppended", event.record)
+    if isinstance(event, TutorJournalCleared):
+        return _sse_event("tutor.cleared", {})
+    raise ValueError(f"No wire form for {event}")
 
 
 class LocalServer:
@@ -181,6 +286,7 @@ class LocalServer:
         app.router.add_options("/ping", self._handle_ping_preflight)
         app.router.add_get("/connect.gif", self._handle_connect_gif)
         app.router.add_get("/api/events", self._handle_events)
+        app.router.add_get("/api/media/{name}", self._handle_media)
         app.router.add_post("/api/command", self._handle_command)
         app.router.add_get("/app", self._handle_app_index)
         app.router.add_get("/app/", self._handle_app_index)
@@ -448,33 +554,34 @@ class LocalServer:
             # The snapshot is the head of the stream: clients build their
             # entire model from this connection, so no read endpoints exist.
             await self._send_state(response)
+            # A tutor opened after the card was shown still needs to know it.
+            await response.write(
+                _sse_event(
+                    "anki.activeTargetChanged",
+                    tutor_target_service.current_target_event,
+                )
+            )
 
             while True:
-                # Drain the queue as a batch and coalesce: only the newest
-                # selection matters, and any number of invalidations becomes
-                # a single state push.
+                # Drain the queue as a batch. Coalesced kinds (selection,
+                # target, screen, state, upgrade) go out once, where the newest
+                # of each sits; journal events each go out, so the batch keeps
+                # its order.
                 events = [await queue.get()]
                 while not queue.empty():
                     events.append(queue.get_nowait())
 
-                selections = [
-                    e for e in events if isinstance(e, BrowserSelectionChanged)
-                ]
-                if selections:
-                    payload = json.dumps(selections[-1].payload)
-                    await response.write(
-                        f"event: anki.browserSelectionChanged\ndata: {payload}\n\n".encode()
-                    )
-                if any(isinstance(e, StateInvalidated) for e in events):
-                    await self._send_state(response)
-                upgrades = [e for e in events if isinstance(e, UpgradeRequested)]
-                if upgrades:
-                    payload = json.dumps({"feature": upgrades[-1].feature})
-                    await response.write(
-                        f"event: ui.upgradeRequested\ndata: {payload}\n\n".encode()
-                    )
-                if any(isinstance(e, FeedbackRequested) for e in events):
-                    await response.write(b"event: ui.feedbackRequested\ndata: {}\n\n")
+                for index, event in enumerate(events):
+                    if not isinstance(
+                        event, (TutorRecordAppended, TutorJournalCleared)
+                    ) and any(
+                        type(later) is type(event) for later in events[index + 1 :]
+                    ):
+                        continue
+                    if isinstance(event, StateInvalidated):
+                        await self._send_state(response)
+                    else:
+                        await response.write(_web_event(event))
         except (ConnectionResetError, ConnectionError):
             pass  # Client disconnected
         finally:
@@ -495,6 +602,10 @@ class LocalServer:
                 feature_flags=flags,
                 times_used=get_times_used(),
                 settings=dto.build_settings(smart_fields),
+                tutor_prompts=dto.build_tutor_prompts(),
+                tutor_settings=dto.build_tutor_settings(),
+                tutor_instructions=dto.build_tutor_instructions(),
+                tutor_excluded_fields=dto.build_tutor_excluded_fields(),
                 app_version=get_version(),
                 install_id=get_install_id(),
             )
@@ -551,7 +662,7 @@ class LocalServer:
             # KeyError: a trusted-client payload missing an expected wire key.
             return web.json_response({"ok": False, "error": str(e)}, status=400)
         except UserDisplayableError as e:
-            logger.info(f"Web command rejected: {command} (HTTP {e.status})")
+            logger.info(f"Web command rejected: {command} (HTTP {e.status}): {e}")
             return web.json_response({"ok": False, "error": str(e)}, status=e.status)
         except Exception as e:
             logger.exception(f"Web command failed: {command}")
@@ -593,22 +704,46 @@ class LocalServer:
         threading.Thread(target=web_loader.check, daemon=True).start()
         return web.Response()
 
+    async def _handle_media(self, request: web.Request) -> web.StreamResponse:
+        """A file from the collection's media folder, for the tutor to show what
+        it generated. <img> and <audio> can't send headers, so the token rides in
+        the query."""
+        denied = self._check_api_auth(request)
+        if denied is not None:
+            return denied
+        if not mw or not mw.col:
+            return web.Response(status=404)
+        # The name only, so a request can't reach outside the media folder.
+        path = os.path.join(
+            mw.col.media.dir(), os.path.basename(request.match_info["name"])
+        )
+        if not os.path.isfile(path):
+            return web.Response(status=404)
+        return web.FileResponse(path)
+
 
 # -- Command dispatch: wire payload → dto parse → service call. Each runner
 # must be called on the main thread; ValueError surfaces as a 400. The
 # service's @republish_state decorator pushes fresh state to clients. --
 
 
+# The tutor's target lists the Smart Fields on its note, so it's refreshed
+# after each Smart Field change.
+
+
 def _run_create_smart_field(payload: dict[str, Any]) -> None:
     smart_field_service.create_smart_field(dto.parse_smart_field_create(payload))
+    tutor_target_service.refresh()
 
 
 def _run_update_smart_field(payload: dict[str, Any]) -> None:
     smart_field_service.update_smart_field(dto.parse_smart_field_update(payload))
+    tutor_target_service.refresh()
 
 
 def _run_delete_smart_field(payload: dict[str, Any]) -> None:
     smart_field_service.delete_smart_field(dto.parse_smart_field_id(payload))
+    tutor_target_service.refresh()
 
 
 def _run_save_defaults(payload: dict[str, Any]) -> None:
@@ -634,6 +769,34 @@ def _run_save_tts_defaults(payload: dict[str, Any]) -> None:
 
 def _run_save_settings(payload: dict[str, Any]) -> None:
     settings_service.save_settings(dto.parse_settings(payload))
+
+
+def _run_save_tutor_settings(payload: dict[str, Any]) -> None:
+    tutor_settings_service.update_tutor_settings(
+        dto.parse_tutor_settings_update(payload)
+    )
+
+
+def _run_save_tutor_excluded_fields(payload: dict[str, Any]) -> None:
+    excluded = dto.parse_tutor_excluded_fields(payload)
+    tutor_settings_service.save_excluded_fields(
+        excluded["noteTypeId"], excluded["fieldNames"]
+    )
+
+
+def _run_save_tutor_instructions(payload: dict[str, Any]) -> None:
+    tutor_instructions_service.save_tutor_instructions(
+        dto.parse_tutor_instructions(payload)
+    )
+
+
+def _run_save_tutor_prompts(payload: dict[str, Any]) -> None:
+    tutor_prompt_service.save_tutor_prompts(dto.parse_tutor_prompts(payload))
+
+
+def _run_add_tutor_prompt(payload: dict[str, Any]) -> None:
+    prompt = dto.parse_tutor_add_prompt(payload)
+    tutor_prompt_service.add_tutor_prompt(prompt["label"], prompt["prompt"])
 
 
 async def _run_test_prompt(payload: dict[str, Any]) -> dict[str, Any]:
@@ -781,6 +944,58 @@ async def _run_send_review_claim(payload: dict[str, Any]) -> dict[str, str]:
     return {"state": await send_review_claim(step)}
 
 
+async def _run_tutor_get_field(payload: dict[str, Any]) -> dict[str, str]:
+    return await tutor_target_service.get_field(dto.parse_tutor_get_field(payload))
+
+
+async def _run_tutor_update_field(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.update_field(
+        dto.parse_tutor_update_field(payload)
+    )
+
+
+async def _run_tutor_regenerate_fields(
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    return await tutor_target_service.regenerate_fields(
+        dto.parse_tutor_regenerate_fields(payload)
+    )
+
+
+async def _run_tutor_set_suspended(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.set_suspended(
+        dto.parse_tutor_set_suspended(payload)
+    )
+
+
+async def _run_tutor_add_note(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.add_note(dto.parse_tutor_add_note(payload))
+
+
+def _run_tutor_append(payload: dict[str, Any]) -> dto.TutorRecordDto:
+    append = dto.parse_tutor_append(payload)
+    return tutor_target_service.journal(append["sessionId"], append["message"])
+
+
+def _run_tutor_offer_smart_field_tip(payload: dict[str, Any]) -> None:
+    offer = dto.parse_tutor_offer_smart_field_tip(payload)
+    tutor_target_service.offer_smart_field_tip(offer["sessionId"], offer["kind"])
+
+
+def _run_tutor_offer_web_search_note(payload: dict[str, Any]) -> None:
+    offer = dto.parse_tutor_offer_web_search_note(payload)
+    tutor_target_service.offer_web_search_note(offer["sessionId"], offer["callId"])
+
+
+async def _run_tutor_history(payload: dict[str, Any]) -> dto.TutorHistoryDto:
+    request = dto.parse_tutor_history(payload)
+    return tutor_journal.history(request.limit, request.cursor)
+
+
+def _run_tutor_clear(_: dict[str, Any]) -> None:
+    tutor_journal.clear()
+
+
 def _run_open_browser(payload: dict[str, Any]) -> None:
     target = dto.parse_ui_open_browser(payload)
     if target is None:
@@ -791,9 +1006,71 @@ def _run_open_browser(payload: dict[str, Any]) -> None:
 
 def _run_window_opened(payload: dict[str, Any]) -> None:
     # Reported once the window has loaded, so the event and every request after
-    # it carry the window's Amplitude session
-    api.amplitude_session_id = dto.parse_ui_window_opened(payload)
+    # it carry the window's Amplitude session. The main window's session is the
+    # one global session: the tutor, open alongside it, leaves it alone.
+    opened = dto.parse_ui_window_opened(payload)
+    if opened.get("window") != "tutor":
+        api.amplitude_session_id = opened["amplitudeSessionId"]
     track_event("smart_notes_window_opened")
+
+
+def _run_open_tutor(_: dict[str, Any]) -> None:
+    # What web_app.open_tutor does, minus its checks that this server is up.
+    app_state.update_account_state()
+    app_windows.open_tutor_window(tutor_url())
+
+
+async def _run_tutor_generate_media(payload: dict[str, Any]) -> dict[str, str]:
+    request = dto.parse_tutor_generate_media(payload)
+    return {"file": await generate_media(request["kind"], request["prompt"])}
+
+
+def _run_open_smart_fields(_: dict[str, Any]) -> None:
+    # With no Smart Fields yet, the screen opens on its first-field onboarding.
+    app_windows.open_web_app_window(web_app_url("fields"), "fields")
+
+
+def _run_open_sign_in(_: dict[str, Any]) -> None:
+    # Account and Usage is where a signed-out user signs in or starts a trial.
+    app_windows.open_web_app_window(web_app_url("subscription"), "subscription")
+
+
+def _run_get_whats_new(_: dict[str, Any]) -> dict[str, Any]:
+    return build_whats_new()
+
+
+def _run_close_tutor(_: dict[str, Any]) -> None:
+    app_windows.close_tutor()
+
+
+def _run_copy_text(payload: dict[str, Any]) -> None:
+    # Qt's clipboard rather than the page's: the webview may not allow it.
+    clipboard = QApplication.clipboard()
+    if clipboard is not None:
+        clipboard.setText(str(payload["text"]))
+
+
+def _run_set_tutor_in_toolbar(payload: dict[str, Any]) -> None:
+    settings_service.set_tutor_in_toolbar(dto.parse_tutor_set_in_toolbar(payload))
+    # The bar draws its links only when drawn, so it's drawn again now.
+    if mw and mw.toolbar:
+        mw.toolbar.draw()
+
+
+def _run_set_tutor_docked(payload: dict[str, Any]) -> None:
+    docked = dto.parse_tutor_set_docked(payload)
+    settings_service.set_tutor_docked(docked)
+    app_windows.move_tutor(docked)
+
+
+def _run_close_web_app(_: dict[str, Any]) -> None:
+    app_windows.close_web_app()
+
+
+def _run_open_tutor_settings(_: dict[str, Any]) -> None:
+    app_windows.open_web_app_window(
+        web_app_url(CHAT_SETTINGS_SCREEN), CHAT_SETTINGS_SCREEN
+    )
 
 
 # Command names are namespaced like event names (state, anki.*): the protocol
@@ -824,6 +1101,32 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "ui.openBrowser": _run_open_browser,
     "ui.windowOpened": _run_window_opened,
     "web.update": _run_update_web,
+    "ui.openTutorSettings": _run_open_tutor_settings,
+    "ui.openTutor": _run_open_tutor,
+    "tutor.setDocked": _run_set_tutor_docked,
+    "tutor.setInToolbar": _run_set_tutor_in_toolbar,
+    "ui.copyText": _run_copy_text,
+    "ui.closeTutor": _run_close_tutor,
+    "ui.closeWebApp": _run_close_web_app,
+    "changelog.get": _run_get_whats_new,
+    "ui.openSignIn": _run_open_sign_in,
+    "ui.openSmartFields": _run_open_smart_fields,
+    "tutor.generateMedia": _run_tutor_generate_media,
+    "tutor.getField": _run_tutor_get_field,
+    "tutor.updateField": _run_tutor_update_field,
+    "tutor.regenerateFields": _run_tutor_regenerate_fields,
+    "tutor.setSuspended": _run_tutor_set_suspended,
+    "tutor.addNote": _run_tutor_add_note,
+    "tutor.append": _run_tutor_append,
+    "tutor.offerSmartFieldTip": _run_tutor_offer_smart_field_tip,
+    "tutor.offerWebSearchNote": _run_tutor_offer_web_search_note,
+    "tutor.addPrompt": _run_add_tutor_prompt,
+    "tutor.history": _run_tutor_history,
+    "tutor.clear": _run_tutor_clear,
+    "tutor.savePrompts": _run_save_tutor_prompts,
+    "tutor.saveSettings": _run_save_tutor_settings,
+    "tutor.saveInstructions": _run_save_tutor_instructions,
+    "tutor.saveExcludedFields": _run_save_tutor_excluded_fields,
 }
 
 

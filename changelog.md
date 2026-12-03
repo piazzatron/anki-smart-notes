@@ -1,3 +1,7 @@
+# v2.30.0
+
+- Add Smart Notes Tutor
+
 # v2.29.0
 
 - Improved UX for generating cards in the Browser.

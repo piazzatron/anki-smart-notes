@@ -81,6 +81,8 @@ SETTINGS_DTO: dto.SettingsDto = {
     "didDismissDiscordPrompt": False,
     "didSeeFreePlanWelcome": False,
     "didSeeGeneratedPromptTip": False,
+    "didSeeTutorSmartFieldTip": False,
+    "didSeeTutorWebSearchNote": False,
     "prefersWritingPrompts": False,
 }
 
@@ -323,6 +325,10 @@ def test_build_state_shape():
         feature_flags=SimpleNamespace(review_free_month=True),
         times_used=1,
         settings=SETTINGS_DTO,
+        tutor_prompts=[],
+        tutor_settings={"responseLanguage": "auto"},
+        tutor_instructions={"globalInstructions": None, "noteTypes": []},
+        tutor_excluded_fields=[],
         app_version="2.23.9",
         install_id="install-id",
     )
@@ -337,6 +343,20 @@ def test_build_state_shape():
     assert state["reviewOfferUnlocked"] is True
     assert state["settings"] == SETTINGS_DTO
     assert state["appVersion"] == "2.23.9"
+    assert {
+        key: state[key]
+        for key in (
+            "tutorPrompts",
+            "tutorSettings",
+            "tutorInstructions",
+            "tutorExcludedFields",
+        )
+    } == {
+        "tutorPrompts": [],
+        "tutorSettings": {"responseLanguage": "auto"},
+        "tutorInstructions": {"globalInstructions": None, "noteTypes": []},
+        "tutorExcludedFields": [],
+    }
     assert state["defaults"] == {
         "chat": {
             "provider": "openai",
@@ -386,6 +406,10 @@ def test_build_state_excludes_smart_fields_with_missing_anki_references():
         feature_flags=SimpleNamespace(review_free_month=False),
         times_used=0,
         settings=SETTINGS_DTO,
+        tutor_prompts=[],
+        tutor_settings={"responseLanguage": "auto"},
+        tutor_instructions={"globalInstructions": None, "noteTypes": []},
+        tutor_excluded_fields=[],
         app_version="2.23.9",
         install_id="install-id",
     )
@@ -407,7 +431,11 @@ def test_build_settings_reads_config(monkeypatch):
         did_dismiss_discord_prompt=True,
         did_see_free_plan_welcome=True,
         did_see_generated_prompt_tip=True,
+        did_see_tutor_smart_field_tip=False,
+        did_see_tutor_web_search_note=False,
         prefers_writing_prompts=True,
+        tutor_docked=True,
+        tutor_in_toolbar=True,
     )
     monkeypatch.setattr(dto.builders, "config", config)
 
@@ -424,7 +452,11 @@ def test_build_settings_reads_config(monkeypatch):
         "didDismissDiscordPrompt": True,
         "didSeeFreePlanWelcome": True,
         "didSeeGeneratedPromptTip": True,
+        "didSeeTutorSmartFieldTip": False,
+        "didSeeTutorWebSearchNote": False,
         "prefersWritingPrompts": True,
+        "tutorDocked": True,
+        "tutorInToolbar": True,
     }
 
 
@@ -447,7 +479,11 @@ def test_build_settings_seeds_the_prompt_mode_once(monkeypatch, smart_fields, ex
         did_dismiss_discord_prompt=False,
         did_see_free_plan_welcome=False,
         did_see_generated_prompt_tip=False,
+        did_see_tutor_smart_field_tip=False,
+        did_see_tutor_web_search_note=False,
         prefers_writing_prompts=None,
+        tutor_docked=True,
+        tutor_in_toolbar=True,
     )
     monkeypatch.setattr(dto.builders, "config", config)
 
@@ -760,7 +796,11 @@ def test_settings_survive_build_parse_round_trip(monkeypatch):
         did_dismiss_discord_prompt=False,
         did_see_free_plan_welcome=True,
         did_see_generated_prompt_tip=True,
+        did_see_tutor_smart_field_tip=False,
+        did_see_tutor_web_search_note=False,
         prefers_writing_prompts=True,
+        tutor_docked=True,
+        tutor_in_toolbar=True,
     )
     monkeypatch.setattr(dto.builders, "config", config)
 
@@ -778,6 +818,8 @@ def test_settings_survive_build_parse_round_trip(monkeypatch):
         did_dismiss_discord_prompt=False,
         did_see_free_plan_welcome=True,
         did_see_generated_prompt_tip=True,
+        did_see_tutor_smart_field_tip=False,
+        did_see_tutor_web_search_note=False,
         prefers_writing_prompts=True,
     )
 

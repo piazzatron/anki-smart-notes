@@ -41,11 +41,18 @@ from ...models.smart_fields import (
     TTSSmartFieldSettings,
 )
 from ...services.settings_service import Settings
+from ...services.tutor_instructions_service import (
+    NoteTypeInstructions,
+    TutorInstructions,
+)
+from ...services.tutor_prompt_service import TutorPrompt
+from ...services.tutor_settings_service import TutorSettingsChanges
 from .models import (
     AuthExchangeCodePayload,
     BrowserFieldTarget,
     ChatGenerationSettingsDto,
     ChatSmartFieldSettingsDto,
+    ExcludedFieldsDto,
     FeedbackPayload,
     ImageGenerationSettingsDto,
     ImagePromptTestPayload,
@@ -65,7 +72,30 @@ from .models import (
     TTSGenerationSettingsDto,
     TTSPromptTestPayload,
     TTSSmartFieldSettingsDto,
+    TutorAddNotePayload,
+    TutorAddNoteRequest,
+    TutorAddPromptPayload,
+    TutorAppendPayload,
+    TutorGenerateMediaPayload,
+    TutorGetFieldPayload,
+    TutorGetFieldRequest,
+    TutorHistoryPayload,
+    TutorHistoryRequest,
+    TutorInstructionsDto,
+    TutorOfferSmartFieldTipPayload,
+    TutorOfferWebSearchNotePayload,
+    TutorPromptsPayload,
+    TutorRegenerateFieldsPayload,
+    TutorRegenerateFieldsRequest,
+    TutorSetDockedPayload,
+    TutorSetInToolbarPayload,
+    TutorSetSuspendedPayload,
+    TutorSetSuspendedRequest,
+    TutorSettingsUpdatePayload,
+    TutorUpdateFieldPayload,
+    TutorUpdateFieldRequest,
     UiOpenBrowserPayload,
+    UiWindowOpenedPayload,
 )
 
 if TYPE_CHECKING:
@@ -167,6 +197,8 @@ def parse_settings(payload: dict[str, Any]) -> Settings:
         did_dismiss_discord_prompt=raw["didDismissDiscordPrompt"],
         did_see_free_plan_welcome=raw["didSeeFreePlanWelcome"],
         did_see_generated_prompt_tip=raw["didSeeGeneratedPromptTip"],
+        did_see_tutor_smart_field_tip=raw["didSeeTutorSmartFieldTip"],
+        did_see_tutor_web_search_note=raw["didSeeTutorWebSearchNote"],
         prefers_writing_prompts=raw["prefersWritingPrompts"],
     )
 
@@ -302,14 +334,18 @@ def parse_ui_open_browser(payload: object) -> BrowserFieldTarget | None:
     )
 
 
-def parse_ui_window_opened(payload: object) -> int | None:
-    """The window's Amplitude session ID, or None where Amplitude doesn't run."""
+def parse_ui_window_opened(payload: object) -> UiWindowOpenedPayload:
+    """The window's Amplitude session ID (None where Amplitude doesn't run), and
+    which window it is."""
     if not isinstance(payload, dict):
         raise ValueError("ui.windowOpened payload must be an object")
-    session_id = cast(dict[str, object], payload).get("amplitudeSessionId")
+    raw = cast(UiWindowOpenedPayload, payload)
+    session_id = raw.get("amplitudeSessionId")
     if session_id is not None and type(session_id) is not int:
         raise ValueError("ui.windowOpened amplitudeSessionId must be an integer")
-    return session_id
+    return UiWindowOpenedPayload(
+        amplitudeSessionId=session_id, window=raw.get("window", "main")
+    )
 
 
 def parse_chat_generation_settings(payload: dict[str, Any]) -> ChatGenerationSettings:
@@ -342,3 +378,144 @@ def parse_tts_generation_settings(payload: dict[str, Any]) -> TTSGenerationSetti
 def _optional_card_id(payload: dict[str, Any]) -> CardId | None:
     card_id = payload.get("cardId")
     return None if card_id is None else cast(CardId, card_id)
+
+
+def parse_tutor_get_field(payload: dict[str, Any]) -> TutorGetFieldRequest:
+    raw = cast(TutorGetFieldPayload, payload)
+    return TutorGetFieldRequest(target=raw["target"], field_name=raw["fieldName"])
+
+
+def parse_tutor_update_field(
+    payload: dict[str, Any],
+) -> TutorUpdateFieldRequest:
+    raw = cast(TutorUpdateFieldPayload, payload)
+    return TutorUpdateFieldRequest(
+        target=raw["target"],
+        field_name=raw["fieldName"],
+        new_value=raw["newValue"],
+    )
+
+
+def parse_tutor_regenerate_fields(
+    payload: dict[str, Any],
+) -> TutorRegenerateFieldsRequest:
+    raw = cast(TutorRegenerateFieldsPayload, payload)
+    return TutorRegenerateFieldsRequest(
+        target=raw["target"], field_names=raw["fieldNames"]
+    )
+
+
+def parse_tutor_set_suspended(payload: dict[str, Any]) -> TutorSetSuspendedRequest:
+    raw = cast(TutorSetSuspendedPayload, payload)
+    card_type = raw.get("cardType", "").strip()
+    return TutorSetSuspendedRequest(
+        note_id=int(raw["noteId"]),
+        suspended=bool(raw["suspended"]),
+        card_type=card_type or None,
+    )
+
+
+def parse_tutor_add_note(payload: dict[str, Any]) -> TutorAddNoteRequest:
+    raw = cast(TutorAddNotePayload, payload)
+    return TutorAddNoteRequest(
+        note_type=raw["noteType"].strip(),
+        deck=raw["deck"].strip(),
+        fields=raw["fields"],
+        tags=raw.get("tags", []),
+    )
+
+
+def parse_tutor_append(payload: dict[str, Any]) -> TutorAppendPayload:
+    return cast(TutorAppendPayload, payload)
+
+
+def parse_tutor_offer_smart_field_tip(
+    payload: dict[str, Any],
+) -> TutorOfferSmartFieldTipPayload:
+    return cast(TutorOfferSmartFieldTipPayload, payload)
+
+
+def parse_tutor_offer_web_search_note(
+    payload: dict[str, Any],
+) -> TutorOfferWebSearchNotePayload:
+    return cast(TutorOfferWebSearchNotePayload, payload)
+
+
+def parse_tutor_set_docked(payload: dict[str, Any]) -> bool:
+    return cast(TutorSetDockedPayload, payload)["docked"]
+
+
+def parse_tutor_set_in_toolbar(payload: dict[str, Any]) -> bool:
+    return cast(TutorSetInToolbarPayload, payload)["inToolbar"]
+
+
+def parse_tutor_generate_media(
+    payload: dict[str, Any],
+) -> TutorGenerateMediaPayload:
+    raw = cast(TutorGenerateMediaPayload, payload)
+    if raw["kind"] not in ("image", "audio"):
+        raise ValueError(f"Unknown media kind: {raw['kind']}")
+    return raw
+
+
+def parse_tutor_excluded_fields(payload: dict[str, Any]) -> ExcludedFieldsDto:
+    return cast(ExcludedFieldsDto, payload)
+
+
+def parse_tutor_instructions(payload: dict[str, Any]) -> TutorInstructions:
+    wire = cast(TutorInstructionsDto, payload)
+    return TutorInstructions(
+        global_instructions=wire["globalInstructions"],
+        note_types=[
+            NoteTypeInstructions(
+                note_type_id=item["noteTypeId"],
+                deck_id=item["deckId"],
+                instructions=item["instructions"],
+            )
+            for item in wire["noteTypes"]
+        ],
+    )
+
+
+def parse_tutor_settings_update(
+    payload: dict[str, Any],
+) -> TutorSettingsChanges:
+    raw = cast(TutorSettingsUpdatePayload, payload)
+    changes = TutorSettingsChanges()
+    if "responseLanguage" in raw:
+        changes["response_language"] = raw["responseLanguage"]
+    if "intelligence" in raw:
+        changes["intelligence"] = raw["intelligence"]
+    return changes
+
+
+def parse_tutor_prompts(payload: dict[str, Any]) -> list[TutorPrompt]:
+    raw = cast(TutorPromptsPayload, payload)
+    return [
+        TutorPrompt(
+            id=prompt["id"],
+            label=_required_text(prompt["label"], "label"),
+            prompt=_required_text(prompt["prompt"], "prompt text"),
+        )
+        for prompt in raw["prompts"]
+    ]
+
+
+def parse_tutor_add_prompt(payload: dict[str, Any]) -> TutorAddPromptPayload:
+    raw = cast(TutorAddPromptPayload, payload)
+    return TutorAddPromptPayload(
+        label=_required_text(raw["label"], "label"),
+        prompt=_required_text(raw["prompt"], "prompt text"),
+    )
+
+
+def parse_tutor_history(payload: dict[str, Any]) -> TutorHistoryRequest:
+    raw = cast(TutorHistoryPayload, payload)
+    return TutorHistoryRequest(limit=raw.get("limit", 50), cursor=raw.get("cursor"))
+
+
+def _required_text(value: str, name: str) -> str:
+    """A human-typed value, trimmed; empty is a 400."""
+    if not value.strip():
+        raise ValueError(f"A quick action needs a {name}")
+    return value.strip()

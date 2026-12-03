@@ -46,6 +46,15 @@ class Config:
     last_message_id: int
     debug: bool
     language: str
+    # The tutor opens docked on the main window's right, or in its own window.
+    tutor_docked: bool
+    # The tutor was open when Anki last closed, so it opens again on start.
+    tutor_was_open: bool
+    # The Tutor link shows in Anki's top bar.
+    tutor_in_toolbar: bool
+    did_see_tutor_intro: bool
+    # The version the user updated from, which What's New lists changes since.
+    changelog_since: Optional[str]
     auth_token: Optional[str]
     install_id: Optional[str]
     legacy_support: Optional[bool]
@@ -53,6 +62,10 @@ class Config:
     did_dismiss_discord_prompt: bool
     did_see_free_plan_welcome: bool
     did_see_generated_prompt_tip: bool
+    # The tutor's one-time tip that a Smart Field could fill this in automatically.
+    did_see_tutor_smart_field_tip: bool
+    # The tutor's one-time note, on its first web search card, that searches cost much more.
+    did_see_tutor_web_search_note: bool
     # The prompt mode new text and image fields open in: the one last saved with.
     # None until set (see build_settings).
     prefers_writing_prompts: Optional[bool]

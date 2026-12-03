@@ -59,6 +59,13 @@ class PlanInfo(TypedDict):
     # Notes generated today (UTC) on a plan with a daily cap, else None.
     dailyNotesUsed: Optional[int]
     dailyNotesLimit: Optional[int]
+    # Tutor messages today (UTC) and this cycle, and their caps, on the free
+    # plan; None on other plans. Servers before the caps don't send them, so
+    # read them with .get().
+    tutorMessagesToday: Optional[int]
+    tutorDailyLimit: Optional[int]
+    tutorMessagesThisCycle: Optional[int]
+    tutorCycleLimit: Optional[int]
     # Why the user moved to the free plan; None on other plans.
     freePlanReason: Optional[FreePlanReason]
     # The voices the plan allows; None when it allows every voice.
@@ -69,6 +76,7 @@ class PlanInfo(TypedDict):
     endsAt: Optional[str]
     totalDays: int
     textCreditsUsed: int
+    tutorCreditsUsed: int
     textCreditsCapacity: int
     voiceCreditsUsed: int
     voiceCreditsCapacity: int

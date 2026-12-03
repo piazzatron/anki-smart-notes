@@ -64,14 +64,16 @@ class MockNote:
         *,
         note_type: str = NOTE_TYPE_NAME,
         note_id: int = 1,
+        cloze: bool = False,
     ) -> None:
         self._data = data
         self._note_type = note_type
+        self._cloze = cloze
         self.id = note_id
         self.mid = NOTE_TYPE_ID
 
     def note_type(self) -> dict[str, object]:
-        return {"name": self._note_type, "id": NOTE_TYPE_ID}
+        return {"name": self._note_type, "id": NOTE_TYPE_ID, "type": int(self._cloze)}
 
     def keys(self) -> list[str]:
         return list(self._data.keys())
@@ -121,14 +123,27 @@ class MockCard:
         did: int = 1,
         processed: bool = False,
         note: Optional[MockNote] = None,
+        question: str = "",
+        template_name: str = "Card 1",
+        qfmt: str = "",
     ) -> None:
         self.id = id
         self.did = did
         self.processed = processed
         self._note = note or MockNote({"f1": "1"})
+        self.nid = self._note.id
+        self._question = question
+        self._template_name = template_name
+        self._qfmt = qfmt
 
     def note(self) -> MockNote:
         return self._note
+
+    def question(self) -> str:
+        return self._question
+
+    def template(self) -> dict[str, str]:
+        return {"name": self._template_name, "qfmt": self._qfmt}
 
 
 PLAN_DETAILS = {

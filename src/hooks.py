@@ -52,13 +52,20 @@ from .generation_events import (
     on_typing,
     watch_editor,
 )
+from .local_server import ensure_local_server_started, stop_local_server
 from .logger import cleanup_logger, logger
 from .note_proccessor import BatchResult, NoteProcessor
 from .review_time_evaluator import ReviewTimeEvaluator
 from .sentry import sentry, with_sentry
+from .services.tutor_journal import tutor_journal
 from .tasks import run_async_in_background
 from .telemetry import track_click, track_event
-from .ui.changelog import ChangeLogDialog, is_new_major_or_minor_version
+from .ui.app_windows import close_tutor, close_web_app, is_tutor_open
+from .ui.changelog import (
+    TUTOR_INTRO_SCREEN,
+    WHATS_NEW_SCREEN,
+    is_new_major_or_minor_version,
+)
 from .ui.field_menu import FieldMenu
 from .ui.generate_affordances import (
     EDITOR_CHANGED_COMMAND,
@@ -84,16 +91,12 @@ from .ui.generate_affordances import (
     with_editor_card,
 )
 from .ui.i18n import native_action_text
+from .ui.tutor_toolbar_link import install_tutor_toolbar_link
 from .ui.ui_utils import show_message_box
 from .utils import get_version
 from .utils.notes_utils import get_field_from_index, is_ai_field
 from .web.hook_adapters import setup_web_hooks
-from .web_app import (
-    close_web_app,
-    ensure_local_server_started,
-    open_web_app,
-    stop_local_server,
-)
+from .web_app import open_tutor, open_web_app
 from .web_catalog import load_web_catalog
 from .web_loader import web_loader
 
@@ -407,11 +410,23 @@ def _stamp_version_and_show_first_load_window() -> None:
 
         if not prior_version:
             track_event("plugin_installed")
+            # A new install starts on the welcome screen, with the tutor docked
+            # beside it, signed out until the trial starts.
+            config.did_see_tutor_intro = True
+            open_tutor()
             open_web_app()
             return
 
+        if not config.did_see_tutor_intro:
+            config.did_see_tutor_intro = True
+            # The tutor opens docked first, so the intro over it can point at it.
+            open_tutor()
+            open_web_app(TUTOR_INTRO_SCREEN)
+            return
+
         if is_new_major_or_minor_version(current_version, prior_version):
-            ChangeLogDialog(prior_version).exec()
+            config.changelog_since = prior_version
+            open_web_app(WHATS_NEW_SCREEN)
     except PermissionError as e:
         # The add-on folder isn't writable for this OS user (e.g. a shared Anki
         # folder owned by another account), so Anki can't save our config.
@@ -442,6 +457,26 @@ def on_main_window(processor: NoteProcessor):
 
     mw.addonManager.setConfigAction(__name__, open_from_addons)
 
+    def toggle_from_toolbar() -> None:
+        if is_tutor_open():
+            track_click("toolbar.tutor.close")
+            close_tutor()
+        else:
+            track_click("toolbar.tutor.open")
+            open_tutor()
+
+    install_tutor_toolbar_link(toggle_from_toolbar)
+    if config.tutor_was_open:
+        # After start-up settles, so the local server is up and the main
+        # window has its size for the dock. Unless the intro or welcome screen
+        # has opened it already: showing it again would take the focus from
+        # that window.
+        def reopen_tutor() -> None:
+            if not is_tutor_open():
+                open_tutor()
+
+        mw.progress.single_shot(1000, reopen_tutor)
+
     _on_start_actions()
 
     _start_background_generation(processor)
@@ -468,6 +503,15 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     action.triggered.connect(lambda _: open_from_menu())
     menu.addAction(action)
+
+    tutor_action = QAction("Tutor", parent)
+
+    def open_tutor_from_menu() -> None:
+        track_click(f"menu.tutor.{window}")
+        open_tutor()
+
+    tutor_action.triggered.connect(lambda _: open_tutor_from_menu())
+    menu.addAction(tutor_action)
     menu.addSeparator()
 
     feedback_action = QAction("Submit Bug / Feature Request", parent)
@@ -581,6 +625,12 @@ def add_deck_option(
 @with_sentry
 def cleanup() -> None:
     event_bus.clear_browser_selection()
+    # The journal is in memory and must not carry one profile's chats into the next.
+    tutor_journal.clear()
+    # Remembered for the next start, which opens the tutor again only if it
+    # was still open now.
+    config.tutor_was_open = is_tutor_open()
+    close_tutor()
     close_web_app()
     stop_local_server()
 

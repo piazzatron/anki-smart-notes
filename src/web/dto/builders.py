@@ -19,7 +19,10 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import re
+from typing import TYPE_CHECKING, Any, Literal
+
+from anki.consts import MODEL_CLOZE, QUEUE_TYPE_SUSPENDED
 
 from ...config import config
 from ...constants import GLOBAL_DECK_ID
@@ -29,23 +32,34 @@ from ...models.smart_fields import (
     SmartField,
     TTSSmartFieldSettings,
 )
+from ...prompt_fields import get_prompt_fields
+from ...prompt_helpers import html_to_text
+from ...services.tutor_instructions_service import (
+    tutor_instructions_service,
+)
+from ...services.tutor_prompt_service import tutor_prompt_service
+from ...services.tutor_settings_service import tutor_settings_service
 from ...utils import GENERATIONS_BEFORE_REVIEW_OFFER
 from .models import (
     AccountDto,
+    CardTitleDto,
     ChatGenerationSettingsDto,
     ChatSmartFieldDto,
     ChatSmartFieldSettingsDto,
     DeckDto,
+    ExcludedFieldsDto,
     FeatureFlagsDto,
     GenerationDefaultsDto,
     ImageGenerationSettingsDto,
     ImageSmartFieldDto,
     ImageSmartFieldSettingsDto,
+    NoteCardDto,
     NoteDto,
     NoteSearchResultDto,
     NoteTemplateDto,
     NoteTypeDescriptionDto,
     NoteTypeDto,
+    NoteTypeInstructionsDto,
     NoteTypesDescribeResultDto,
     SettingsDto,
     SmartFieldDto,
@@ -53,10 +67,17 @@ from .models import (
     TTSGenerationSettingsDto,
     TTSSmartFieldDto,
     TTSSmartFieldSettingsDto,
+    TutorActiveTargetDto,
+    TutorFieldDto,
+    TutorInstructionsDto,
+    TutorPromptDto,
+    TutorSettingsDto,
+    TutorSmartFieldDto,
+    TutorTargetDto,
 )
 
 if TYPE_CHECKING:
-    from anki.cards import CardId
+    from anki.cards import Card, CardId
     from anki.decks import DeckId
     from anki.notes import Note
 
@@ -77,6 +98,10 @@ def build_state(
     feature_flags: FeatureFlags,
     times_used: int,
     settings: SettingsDto,
+    tutor_prompts: list[TutorPromptDto],
+    tutor_settings: TutorSettingsDto,
+    tutor_instructions: TutorInstructionsDto,
+    tutor_excluded_fields: list[ExcludedFieldsDto],
     app_version: str,
     install_id: str,
 ) -> StateDto:
@@ -119,6 +144,10 @@ def build_state(
         appVersion=app_version,
         installId=install_id,
         defaults=build_generation_defaults(defaults),
+        tutorPrompts=tutor_prompts,
+        tutorSettings=tutor_settings,
+        tutorInstructions=tutor_instructions,
+        tutorExcludedFields=tutor_excluded_fields,
     )
 
 
@@ -167,8 +196,190 @@ def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
         didDismissDiscordPrompt=config.did_dismiss_discord_prompt,
         didSeeFreePlanWelcome=config.did_see_free_plan_welcome,
         didSeeGeneratedPromptTip=config.did_see_generated_prompt_tip,
+        didSeeTutorSmartFieldTip=config.did_see_tutor_smart_field_tip,
+        didSeeTutorWebSearchNote=config.did_see_tutor_web_search_note,
         prefersWritingPrompts=config.prefers_writing_prompts,
+        tutorDocked=config.tutor_docked,
+        tutorInToolbar=config.tutor_in_toolbar,
     )
+
+
+def build_tutor_prompts() -> list[TutorPromptDto]:
+    """The open profile's saved chat prompts, in wire form."""
+    return [
+        TutorPromptDto(id=prompt.id, label=prompt.label, prompt=prompt.prompt)
+        for prompt in tutor_prompt_service.get_tutor_prompts()
+    ]
+
+
+def build_tutor_settings() -> TutorSettingsDto:
+    """The open profile's tutor settings, in wire form."""
+    settings = tutor_settings_service.get_tutor_settings()
+    return TutorSettingsDto(
+        responseLanguage=settings.response_language,
+        intelligence=settings.intelligence,
+    )
+
+
+def build_tutor_instructions() -> TutorInstructionsDto:
+    """The open profile's tutor teaching instructions, in wire form."""
+    instructions = tutor_instructions_service.get_tutor_instructions()
+    return TutorInstructionsDto(
+        globalInstructions=instructions.global_instructions,
+        noteTypes=[
+            NoteTypeInstructionsDto(
+                noteTypeId=item.note_type_id,
+                deckId=item.deck_id,
+                instructions=item.instructions,
+            )
+            for item in instructions.note_types
+        ],
+    )
+
+
+def build_tutor_excluded_fields() -> list[ExcludedFieldsDto]:
+    """The fields left out of the tutor's card context, in wire form."""
+    return [
+        ExcludedFieldsDto(noteTypeId=note_type_id, fieldNames=field_names)
+        for note_type_id, field_names in tutor_settings_service.get_excluded_fields().items()
+    ]
+
+
+def build_tutor_active_target(
+    *,
+    handle: TutorTargetDto,
+    note: Note,
+    deck_id: int | None,
+    deck_name: str | None,
+    card: Card | None,
+    answer_shown: bool | None,
+    smart_fields: list[SmartField],
+) -> TutorActiveTargetDto:
+    """The tutor target plus its up-front context: the note's fields as text,
+    the card being asked when there is one (an Add buffer has none), what to call
+    it, and the Smart Fields generation uses on it."""
+    field_names = list(note.keys())
+    note_type = note.note_type()
+    if note_type is None:
+        raise ValueError("Tutor target note has no note type")
+    note_type_name = str(note_type["name"])
+    first_field_value = _tutor_text(note[field_names[0]]) if field_names else ""
+    question = _tutor_text(card.question()) if card else None
+    question_field = (
+        _question_field_title(str(card.template()["qfmt"]), note)
+        if card and note_type["type"] != MODEL_CLOZE
+        else None
+    )
+
+    # Review names the card by its prompt, the first field its front shows, so
+    # it gives nothing away. Cloze has no prompt field (its field holds the
+    # answers), so it falls back to the question side's first line, where the
+    # blanks are hidden. Outside review there's nothing to spoil.
+    if handle["mode"] == "review":
+        title = (
+            CardTitleDto(
+                text=_one_line(question_field["text"]),
+                furigana=question_field["furigana"],
+            )
+            if question_field is not None
+            else _plain_title(
+                _first_line(question or "") or deck_name or note_type_name
+            )
+        )
+    else:
+        title = _plain_title(_one_line(first_field_value) or note_type_name)
+
+    return TutorActiveTargetDto(
+        handle=handle,
+        noteTypeId=note.mid,
+        noteTypeName=note_type_name,
+        deckId=deck_id,
+        deckName=deck_name,
+        fieldNames=field_names,
+        fields=[
+            TutorFieldDto(name=name, value=text)
+            for name in field_names
+            if (text := _tutor_text(note[name]))
+        ],
+        question=question,
+        cardType=str(card.template()["name"]) if card else None,
+        answerShown=answer_shown,
+        title=title,
+        smartFields=[_tutor_smart_field(field) for field in smart_fields],
+    )
+
+
+_SMART_FIELD_KINDS: dict[str, Literal["text", "voice", "image"]] = {
+    "chat": "text",
+    "tts": "voice",
+    "image": "image",
+}
+
+
+def _tutor_smart_field(field: SmartField) -> TutorSmartFieldDto:
+    settings = field.settings
+    return TutorSmartFieldDto(
+        field=field.target_field_name,
+        kind=_SMART_FIELD_KINDS[field.field_type],
+        reads=[settings.source_field_name]
+        if isinstance(settings, TTSSmartFieldSettings)
+        else get_prompt_fields(settings.prompt_text, lower=False),
+        automatic=field.enabled,
+    )
+
+
+def _plain_title(text: str) -> CardTitleDto:
+    return CardTitleDto(text=text, furigana=False)
+
+
+def _first_line(value: str) -> str:
+    """The first non-blank line of plain text, one line per block."""
+    return next((line.strip() for line in value.split("\n") if line.strip()), "")
+
+
+def _one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+# Sound tags in fields, and the play buttons Anki renders in their place.
+_MEDIA_TAG = re.compile(r"\[(?:sound|anki:play):[^\]]*\]")
+
+
+def _tutor_text(value: str) -> str:
+    """Card HTML as plain text without media, which the tutor can't use."""
+    return html_to_text(_MEDIA_TAG.sub("", value))
+
+
+# A field reference in a card template, `{{Field}}` or `{{filter:Field}}`; sections
+# (`{{#Field}}`, `{{^Field}}`, `{{/Field}}`) and comments (`{{!…}}`) are left out.
+_TEMPLATE_FIELD = re.compile(r"\{\{([^#^/!{}][^{}]*)\}\}")
+# Filters whose field isn't shown as the prompt: an answer box, a click-to-reveal
+# hint, speech.
+_HIDDEN_FILTERS = {"type", "hint", "tts"}
+
+
+# Anki's furigana syntax, `食[た]べる`, as its kanji:, kana: and furigana: filters read it.
+_FURIGANA = re.compile(r" ?([^ >]+?)\[(.+?)\]")
+
+
+def _question_field_title(qfmt: str, note: Note) -> CardTitleDto | None:
+    """The first field the question template shows that has text on this note: the
+    card's prompt, whatever the layout, and on the front, so never the answer.
+    Special fields such as `{{Deck}}` aren't note fields and are skipped. Readings
+    are kept only where the template shows them (`furigana:`), as `kanji:` and
+    `kana:` keep only one side."""
+    for reference in _TEMPLATE_FIELD.findall(qfmt):
+        *filters, name = (part.strip() for part in reference.split(":"))
+        if name not in note or _HIDDEN_FILTERS.intersection(filters):
+            continue
+        text = _tutor_text(note[name])
+        if "kanji" in filters:
+            text = _FURIGANA.sub(r"\1", text)
+        elif "kana" in filters:
+            text = _FURIGANA.sub(r"\2", text)
+        if text:
+            return CardTitleDto(text=text, furigana="furigana" in filters)
+    return None
 
 
 def build_selection_changed(
@@ -200,6 +411,13 @@ def build_note_search_result(result: NoteSearchResult) -> NoteSearchResultDto:
                 noteTypeId=note.mid,
                 fields=dict(note.items()),
                 tags=list(note.tags),
+                cards=[
+                    NoteCardDto(
+                        cardType=str(card.template()["name"]),
+                        suspended=card.queue == QUEUE_TYPE_SUSPENDED,
+                    )
+                    for card in note.cards()
+                ],
             )
             for note in result.notes
         ],

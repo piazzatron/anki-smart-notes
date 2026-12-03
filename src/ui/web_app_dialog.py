@@ -33,8 +33,8 @@ from aqt.utils import openLink
 
 from ..logger import logger
 
-PREFERRED_DIALOG_WIDTH = 1100
-PREFERRED_DIALOG_HEIGHT = 800
+PREFERRED_DIALOG_WIDTH = 1020
+PREFERRED_DIALOG_HEIGHT = 730
 MAX_SCREEN_USAGE_RATIO = 0.9
 # The web app's --color-canvas. QtWebEngine paints white until the page's first
 # paint, so the window and webview start in the app's color to avoid a flash.
@@ -69,7 +69,7 @@ class WebAppDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         app_url = QUrl(url)
-        self._web_view = _SmartNotesWebView(app_url, self)
+        self._web_view = SmartNotesWebView(app_url, self)
         # Media previews finish after an async provider request, outside the
         # original Run-button gesture. Allow the requested result to play.
         web_settings = self._web_view.settings()
@@ -129,7 +129,7 @@ class _SmartNotesWebPage(QWebEnginePage):
         )
 
 
-class _SmartNotesWebView(QWebEngineView):
+class SmartNotesWebView(QWebEngineView):
     """Create invisible child pages so target=_blank links reach our page policy."""
 
     def __init__(self, app_url: QUrl, parent: QWidget) -> None:
@@ -140,4 +140,4 @@ class _SmartNotesWebView(QWebEngineView):
         self.setPage(page)
 
     def createWindow(self, type: QWebEnginePage.WebWindowType) -> QWebEngineView:
-        return _SmartNotesWebView(self._app_url, self)
+        return SmartNotesWebView(self._app_url, self)

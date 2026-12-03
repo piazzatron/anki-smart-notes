@@ -33,6 +33,7 @@ GenerationSurface = Literal[
     "review_time",
     "custom_field",
     "prompt_test",
+    "tutor",
 ]
 
 

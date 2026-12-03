@@ -47,12 +47,49 @@ class UpgradeRequested:
 
 
 @dataclass(frozen=True)
+class ScreenRequested:
+    """Ephemeral event asking the open main window to show a screen. Only the
+    main window listens; the tutor window renders one screen and ignores it."""
+
+    screen: str
+
+
+@dataclass(frozen=True)
+class ActiveTargetChanged:
+    """Ephemeral event carrying the note or editor buffer the tutor is
+    currently bound to (or none) and its encounter. Coalesced: only the newest
+    matters."""
+
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TutorRecordAppended:
+    """A record was appended to the tutor's journal. Never coalesced or
+    replayed: each one is a line in the conversation, delivered in order."""
+
+    record: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class TutorJournalCleared:
+    """The tutor's journal was cleared. Ordered with the appends around it."""
+
+
+@dataclass(frozen=True)
 class FeedbackRequested:
     """Ephemeral: open the web UI's feedback dialog."""
 
 
 WebEvent = Union[
-    StateInvalidated, BrowserSelectionChanged, UpgradeRequested, FeedbackRequested
+    StateInvalidated,
+    BrowserSelectionChanged,
+    UpgradeRequested,
+    ActiveTargetChanged,
+    ScreenRequested,
+    TutorRecordAppended,
+    TutorJournalCleared,
+    FeedbackRequested,
 ]
 
 

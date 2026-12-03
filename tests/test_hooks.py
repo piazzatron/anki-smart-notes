@@ -28,6 +28,15 @@ from src.note_proccessor import NoteProcessor
 
 
 @pytest.fixture(autouse=True)
+def tutor_config(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The profile cleanup remembers whether the tutor was open, in a config
+    these tests don't have Anki for."""
+    config = SimpleNamespace(tutor_was_open=False)
+    monkeypatch.setattr(hooks, "config", config, raising=True)
+    return config
+
+
+@pytest.fixture(autouse=True)
 def fake_note_will_be_added(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     # Keep setup_hooks from registering on Anki's real module-level hook.
     hook: list[Any] = []
@@ -270,3 +279,20 @@ def test_version_stamp_without_write_access_logs_below_error(
 
     assert error_logs == []
     assert len(warning_logs) == 1
+
+
+@pytest.mark.parametrize("was_open", [True, False])
+def test_profile_cleanup_remembers_whether_the_tutor_was_open(
+    monkeypatch: pytest.MonkeyPatch, tutor_config: SimpleNamespace, was_open: bool
+) -> None:
+    monkeypatch.setattr(hooks, "close_web_app", lambda: None)
+    monkeypatch.setattr(hooks, "stop_local_server", lambda: None)
+    monkeypatch.setattr(hooks, "_review_time_evaluator", None)
+    monkeypatch.setattr(hooks, "is_tutor_open", lambda: was_open)
+    closed: list[bool] = []
+    monkeypatch.setattr(hooks, "close_tutor", lambda: closed.append(True))
+
+    hooks.cleanup()
+
+    assert tutor_config.tutor_was_open is was_open
+    assert closed == [True]

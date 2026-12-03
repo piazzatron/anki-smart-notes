@@ -21,8 +21,10 @@ from .config import config
 from .field_resolver import field_resolver
 from .hooks import setup_hooks
 from .note_proccessor import NoteProcessor
+from .services.tutor_target_service import tutor_target_service
 
 
 def main() -> None:
     processor = NoteProcessor(field_resolver=field_resolver, config=config)
     setup_hooks(processor)
+    tutor_target_service.set_processor(processor)

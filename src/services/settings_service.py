@@ -42,7 +42,29 @@ def save_settings(settings: Settings) -> None:
     config.did_dismiss_discord_prompt = settings.did_dismiss_discord_prompt
     config.did_see_free_plan_welcome = settings.did_see_free_plan_welcome
     config.did_see_generated_prompt_tip = settings.did_see_generated_prompt_tip
+    config.did_see_tutor_smart_field_tip = settings.did_see_tutor_smart_field_tip
+    config.did_see_tutor_web_search_note = settings.did_see_tutor_web_search_note
     config.prefers_writing_prompts = settings.prefers_writing_prompts
+
+
+@republish_state
+def set_tutor_docked(docked: bool) -> None:
+    config.tutor_docked = docked
+
+
+@republish_state
+def set_tutor_in_toolbar(in_toolbar: bool) -> None:
+    config.tutor_in_toolbar = in_toolbar
+
+
+@republish_state
+def mark_tutor_smart_field_tip_seen() -> None:
+    config.did_see_tutor_smart_field_tip = True
+
+
+@republish_state
+def mark_tutor_web_search_note_seen() -> None:
+    config.did_see_tutor_web_search_note = True
 
 
 @dataclass(frozen=True)
@@ -58,4 +80,6 @@ class Settings:
     did_dismiss_discord_prompt: bool
     did_see_free_plan_welcome: bool
     did_see_generated_prompt_tip: bool
+    did_see_tutor_smart_field_tip: bool
+    did_see_tutor_web_search_note: bool
     prefers_writing_prompts: bool

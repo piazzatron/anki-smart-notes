@@ -144,7 +144,8 @@ def test_get_empty_prompt_fields(prompt, note_data, allow_empty, expected, monke
 
 YOMITAN_GLOSSARY = (
     '<div class="yomitan-glossary"><span><span data-sc-code="v5g">'
-    '<style>.x { color: red }</style><img src="v5g.svg"></span>'
+    '<style>.x { color: red }</style><img src="v5g.svg">'
+    '<span style="display:none;line-height:var(--line-height);">Image</span></span>'
     '<div><ul data-sc-content="glossary"><li>to hurry</li><li>to rush</li></ul>'
     "</div></span></div>"
 )

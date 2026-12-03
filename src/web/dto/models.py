@@ -94,7 +94,12 @@ class SettingsDto(TypedDict):
     didDismissDiscordPrompt: bool
     didSeeFreePlanWelcome: bool
     didSeeGeneratedPromptTip: bool
+    didSeeTutorSmartFieldTip: bool
+    didSeeTutorWebSearchNote: bool
     prefersWritingPrompts: bool
+    # Written by tutor.setDocked and tutor.setInToolbar, not settings.save.
+    tutorDocked: bool
+    tutorInToolbar: bool
 
 
 class ChatSmartFieldSettingsDto(TypedDict):
@@ -176,6 +181,16 @@ class StateDto(TypedDict):
     appVersion: str
     installId: str
     defaults: GenerationDefaultsDto
+    tutorPrompts: list[TutorPromptDto]
+    tutorSettings: TutorSettingsDto
+    tutorInstructions: TutorInstructionsDto
+    # Fields left out of the tutor's card context, per note type.
+    tutorExcludedFields: list[ExcludedFieldsDto]
+
+
+class NoteCardDto(TypedDict):
+    cardType: str
+    suspended: bool
 
 
 class NoteDto(TypedDict):
@@ -183,6 +198,7 @@ class NoteDto(TypedDict):
     noteTypeId: int
     fields: dict[str, str]
     tags: list[str]
+    cards: list[NoteCardDto]
 
 
 class NoteSearchResultDto(TypedDict):
@@ -296,6 +312,15 @@ class UiOpenBrowserPayload(TypedDict, total=False):
     field: BrowserFieldDto
 
 
+class _UiWindowOpenedOptions(TypedDict, total=False):
+    # The tutor leaves the main window's Amplitude session alone.
+    window: Literal["main", "tutor"]
+
+
+class UiWindowOpenedPayload(_UiWindowOpenedOptions):
+    amplitudeSessionId: int | None
+
+
 @dataclass(frozen=True)
 class BrowserFieldTarget:
     note_type_id: int
@@ -316,3 +341,246 @@ class PromptGenerateRequest:
     target_field_name: str
     field_type: Literal["chat", "image"]
     generation_prompt: str
+
+
+# -- Tutor: the chat transcript journal. `message` is the exact wire-format
+# message the backend accepts, so a reopened session can continue rather than
+# only be re-read. --
+
+
+class TutorSettingsDto(TypedDict):
+    responseLanguage: str
+    intelligence: Literal["standard", "high", "max"]
+
+
+class TutorSettingsUpdatePayload(TypedDict, total=False):
+    responseLanguage: str
+    intelligence: Literal["standard", "high", "max"]
+
+
+class TutorPromptsPayload(TypedDict):
+    prompts: list[TutorPromptDto]
+
+
+class TutorAddPromptPayload(TypedDict):
+    label: str
+    prompt: str
+
+
+class ExcludedFieldsDto(TypedDict):
+    noteTypeId: int
+    fieldNames: list[str]
+
+
+class NoteTypeInstructionsDto(TypedDict):
+    noteTypeId: int
+    # None covers every deck.
+    deckId: int | None
+    instructions: str
+
+
+class TutorInstructionsDto(TypedDict):
+    # None means Smart Notes' default.
+    globalInstructions: str | None
+    noteTypes: list[NoteTypeInstructionsDto]
+
+
+class TutorPromptDto(TypedDict):
+    id: str
+    label: str
+    prompt: str
+
+
+class CardTitleDto(TypedDict):
+    """A card named by its prompt. With `furigana`, `text` keeps Anki's
+    `食[た]べる` readings for the UI to set as ruby."""
+
+    text: str
+    furigana: bool
+
+
+class TutorRecordDto(TypedDict):
+    sessionId: str
+    # The card the conversation is about, for its separator in the scroll.
+    title: CardTitleDto | None
+    cardId: int | None
+    deckId: int | None
+    noteTypeId: int | None
+    seq: int
+    message: dict[str, Any]
+
+
+class TutorHistoryDto(TypedDict):
+    records: list[TutorRecordDto]
+    nextCursor: int | None
+
+
+class TutorReviewTargetDto(TypedDict):
+    mode: Literal["review"]
+    cardId: int
+
+
+class TutorAddTargetDto(TypedDict):
+    mode: Literal["add"]
+    bufferId: str
+
+
+class TutorEditTargetDto(TypedDict):
+    mode: Literal["edit"]
+    noteId: int
+    bufferId: str
+
+
+TutorTargetDto = Union[
+    TutorReviewTargetDto,
+    TutorAddTargetDto,
+    TutorEditTargetDto,
+]
+
+
+class TutorFieldDto(TypedDict):
+    name: str
+    value: str
+
+
+class TutorActiveTargetDto(TypedDict):
+    handle: TutorTargetDto
+    noteTypeId: int
+    noteTypeName: str
+    deckId: int | None
+    deckName: str | None
+    fieldNames: list[str]
+    # Non-empty fields as plain text; media-only fields are left out.
+    fields: list[TutorFieldDto]
+    # The card's question side as the learner sees it, its card type and, in
+    # review, whether the answer is showing. A note's fields are the same for
+    # every card, so only these say which card (direction, cloze) is asked.
+    question: str | None
+    cardType: str | None
+    answerShown: bool | None
+    # What the tutor calls the card, in its header and conversation dividers.
+    title: CardTitleDto
+    smartFields: list[TutorSmartFieldDto]
+
+
+class TutorSmartFieldDto(TypedDict):
+    """A Smart Field generation uses on the target's note (a deck's own beats the
+    global one)."""
+
+    field: str
+    kind: Literal["text", "voice", "image"]
+    # The fields its prompt references, or a voice's source field.
+    reads: list[str]
+    # Whether automatic generation is on.
+    automatic: bool
+
+
+class TutorActiveTargetEventDto(TypedDict):
+    target: TutorActiveTargetDto | None
+    # New whenever the target changes, including to none: the conversation
+    # segment the tutor journals into (`TutorRecordDto.sessionId`).
+    encounterId: str
+
+
+class TutorGetFieldPayload(TypedDict):
+    target: TutorTargetDto | None
+    fieldName: str
+
+
+class TutorUpdateFieldPayload(TutorGetFieldPayload):
+    newValue: str
+
+
+class TutorRegenerateFieldsPayload(TypedDict):
+    target: TutorTargetDto | None
+    fieldNames: list[str]
+
+
+class TutorSetSuspendedPayload(TypedDict):
+    noteId: int
+    suspended: bool
+    cardType: NotRequired[str]
+
+
+class _TutorAddNoteOptions(TypedDict, total=False):
+    tags: list[str]
+
+
+class TutorAddNotePayload(_TutorAddNoteOptions):
+    noteType: str
+    deck: str
+    fields: dict[str, str]
+
+
+class TutorAppendPayload(TypedDict):
+    sessionId: str
+    message: dict[str, Any]
+
+
+class TutorHistoryPayload(TypedDict, total=False):
+    limit: int
+    cursor: int | None
+
+
+class TutorGenerateMediaPayload(TypedDict):
+    kind: Literal["image", "audio"]
+    prompt: str
+
+
+class TutorSetDockedPayload(TypedDict):
+    docked: bool
+
+
+class TutorSetInToolbarPayload(TypedDict):
+    inToolbar: bool
+
+
+class TutorOfferSmartFieldTipPayload(TypedDict):
+    sessionId: str
+    kind: Literal["image", "audio", "text"]
+
+
+class TutorOfferWebSearchNotePayload(TypedDict):
+    sessionId: str
+    callId: str
+
+
+@dataclass(frozen=True)
+class TutorGetFieldRequest:
+    target: TutorTargetDto | None
+    field_name: str
+
+
+@dataclass(frozen=True)
+class TutorUpdateFieldRequest:
+    target: TutorTargetDto | None
+    field_name: str
+    new_value: str
+
+
+@dataclass(frozen=True)
+class TutorRegenerateFieldsRequest:
+    target: TutorTargetDto | None
+    field_names: list[str]
+
+
+@dataclass(frozen=True)
+class TutorSetSuspendedRequest:
+    note_id: int
+    suspended: bool
+    # None changes all of the note's cards.
+    card_type: str | None
+
+
+@dataclass(frozen=True)
+class TutorAddNoteRequest:
+    note_type: str
+    deck: str
+    fields: dict[str, str]
+    tags: list[str]
+
+
+@dataclass(frozen=True)
+class TutorHistoryRequest:
+    limit: int
+    cursor: int | None

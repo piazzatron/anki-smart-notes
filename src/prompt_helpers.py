@@ -32,6 +32,12 @@ from .utils import to_lowercase_dict
 
 # Keep in sync with web/src/features/prompt-tester/htmlToText.ts, which previews it.
 _HIDDEN_CONTENT = re.compile(r"<(style|script)\b.*?</\1\s*>|<!--.*?-->", re.I | re.S)
+# An element styled display:none, like the "Image" label Yomitan hides behind each
+# part-of-speech icon.
+_DISPLAY_NONE = re.compile(
+    r"<(\w+)\b[^>]*\bstyle\s*=\s*[\"'][^\"']*display\s*:\s*none[^>]*>.*?</\1\s*>",
+    re.I | re.S,
+)
 _LINE_BREAK = re.compile(r"</?(?:br|div|p|li|ul|ol|tr|h[1-6])\b[^>]*>", re.I)
 _TAG = re.compile(r"<[^>]*>")
 # Anki's audio references: they play on the card, but a model or voice would read
@@ -42,7 +48,7 @@ _SOUND_TAG = re.compile(r"\[sound:[^\]]*\]")
 def html_to_text(value: str) -> str:
     """Field HTML as the text a reader sees: tags gone, entities decoded, one line per
     block, so list items and divs don't run together. Sound tags go too."""
-    text = _SOUND_TAG.sub("", _HIDDEN_CONTENT.sub("", value))
+    text = _SOUND_TAG.sub("", _DISPLAY_NONE.sub("", _HIDDEN_CONTENT.sub("", value)))
     text = _LINE_BREAK.sub("\n", text)
     # Anki's editor writes &nbsp; for ordinary spaces.
     text = html.unescape(_TAG.sub("", text)).replace("\xa0", " ")

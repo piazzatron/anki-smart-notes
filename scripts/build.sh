@@ -268,23 +268,38 @@ launch-anki-sandbox () {
   wait "$ANKI_LAUNCH_PID"
 }
 
-# When SEED_ADDON_DB=1, replace the add-on's SQLite DB (Smart Fields, prompts) at
-# $1/user_files with a snapshot of the installed prod add-on's DB. Useful for
-# running against real prompts and for testing migrations on real data.
-# sqlite3 .backup takes a consistent snapshot even if prod Anki is running.
-seed-addon-db () {
-  [ "$SEED_ADDON_DB" = "1" ] || return 0
+# Smart Fields live in the add-on's own SQLite DB, not the collection, so a copy of
+# the add-on run on the main profile would see none of the user's. Main-profile
+# launches refresh the Smart Fields and their defaults from the installed add-on's DB
+# (1531888719) every time, so Smart Field changes made during the session don't carry
+# over. Everything else in the dev DB stays: the installed add-on doesn't have the
+# tutor's tables, so replacing the whole DB reset its quick actions and settings on
+# every launch. The first launch, with no dev DB yet, takes the whole snapshot.
+SMART_FIELD_TABLES="smart_fields text_smart_field_settings tts_smart_field_settings image_smart_field_settings default_text_generation_settings default_tts_generation_settings default_image_generation_settings"
+
+copy-installed-db () {
   local INSTALLED_DB_PATH=~/Library/Application\ Support/Anki2/addons21/1531888719/user_files/smart_notes.sqlite3
   local TARGET_DB="$1/user_files/smart_notes.sqlite3"
-
-  # Back up the dev DB once; later seeded runs would otherwise back up a prod copy
-  if [ -f "$TARGET_DB" ] && [ ! -f "$TARGET_DB.before-seed" ]; then
-    cp "$TARGET_DB" "$TARGET_DB.before-seed"
-    echo "Backed up existing DB to $TARGET_DB.before-seed"
+  if [ ! -f "$INSTALLED_DB_PATH" ]; then
+    echo "Warning: no installed Smart Notes DB at $INSTALLED_DB_PATH, so no Smart Fields"
+    return 0
   fi
 
-  sqlite3 "$INSTALLED_DB_PATH" ".backup '$TARGET_DB'"
-  echo "Seeded $TARGET_DB from installed prod addon"
+  mkdir -p "$1/user_files"
+  if [ ! -f "$TARGET_DB" ]; then
+    # .backup takes a consistent snapshot even while Anki is running.
+    sqlite3 "$INSTALLED_DB_PATH" ".backup '$TARGET_DB'"
+  else
+    # Only the columns both have, in case the dev add-on's migrations added some.
+    local sql="ATTACH '$INSTALLED_DB_PATH' AS installed; BEGIN;"
+    local table columns
+    for table in $SMART_FIELD_TABLES; do
+      columns=$(sqlite3 "$TARGET_DB" "ATTACH '$INSTALLED_DB_PATH' AS installed; SELECT group_concat(name) FROM pragma_table_info('$table') WHERE name IN (SELECT name FROM pragma_table_info('$table', 'installed'));")
+      sql+="DELETE FROM main.$table; INSERT INTO main.$table ($columns) SELECT $columns FROM installed.$table;"
+    done
+    sqlite3 "$TARGET_DB" "$sql COMMIT;"
+  fi
+  echo "Smart Fields: $(sqlite3 "$TARGET_DB" 'select count(*) from smart_fields'), copied from your installed Smart Notes"
 }
 
 # Main profile, live-linked dev source, local backend. The webview loads the
@@ -292,7 +307,7 @@ seed-addon-db () {
 anki-local () {
   clean-links
   link-dev
-  seed-addon-db "$(pwd)"
+  copy-installed-db "$(pwd)"
   launch-anki-main
 }
 
@@ -313,7 +328,7 @@ anki-prod () {
     echo "Warning: $INSTALLED_META not found — skipping meta.json seed"
   fi
   link-dist
-  seed-addon-db "$(pwd)/dist"
+  copy-installed-db "$(pwd)/dist"
   launch-anki-main
 }
 
@@ -322,7 +337,6 @@ anki-prod () {
 sandbox-local () {
   clean-links
   link-dev
-  seed-addon-db "$(pwd)"
   launch-anki-sandbox LOCAL_AUTH_TOKEN
 }
 
@@ -334,7 +348,6 @@ sandbox-prod () {
   build
   rm -rf dist/meta.json
   link-dist
-  seed-addon-db "$(pwd)/dist"
   launch-anki-sandbox PROD_AUTH_TOKEN
 }
 

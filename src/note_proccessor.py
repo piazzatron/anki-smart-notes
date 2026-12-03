@@ -122,6 +122,8 @@ class NoteProcessor:
         self.field_resolver = field_resolver
         self.config = config
         self.batch_in_progress = False
+        # Told, on the main thread, which fields a single note's generation filled.
+        self.on_fields_generated: Optional[Callable[[Note, list[str]], None]] = None
 
     def process_cards_with_progress(
         self,
@@ -444,6 +446,7 @@ class NoteProcessor:
         on_field_update: Optional[Callable[[], None]] = None,
         show_progress: bool = False,
         cancel: Optional[threading.Event] = None,
+        downstream_of: Optional[str] = None,
         skipped: Optional[list[SkipReason]] = None,
     ) -> bool:
         """Process a single note, returns whether any fields were updated. Optionally can target specific fields. Caller responsible for handling any exceptions.
@@ -466,9 +469,11 @@ class NoteProcessor:
             smart_fields=smart_fields,
             target_field=target_field,
             overwrite_fields=overwrite_fields,
+            downstream_of=downstream_of,
         )
 
         did_update = False
+        generated: list[str] = []
 
         will_show_progress = show_progress and len(dag)
         if will_show_progress:
@@ -546,6 +551,8 @@ class NoteProcessor:
                     if note.id and node.did_update:
                         run_on_main(lambda note=note: _save_generated_field(note))
                         did_update = True
+                    if node.did_update:
+                        generated.append(node.field_upper)
 
                     dag.pop(field)
                     if on_field_update:
@@ -554,6 +561,9 @@ class NoteProcessor:
         finally:
             if will_show_progress:
                 run_on_main(lambda: mw.progress.finish())  # type: ignore
+            if generated and self.on_fields_generated:
+                on_generated = self.on_fields_generated
+                run_on_main(lambda: on_generated(note, generated))
 
         return did_update
 

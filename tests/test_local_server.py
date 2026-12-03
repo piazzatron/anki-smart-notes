@@ -261,7 +261,14 @@ async def test_events_rejects_non_localhost_host_header():
 @pytest.mark.asyncio
 async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
     import src.local_server
-    from src.event_bus import BrowserSelectionChanged, StateInvalidated, event_bus
+    from src.event_bus import (
+        ActiveTargetChanged,
+        BrowserSelectionChanged,
+        StateInvalidated,
+        TutorJournalCleared,
+        TutorRecordAppended,
+        event_bus,
+    )
     from src.web import dto
 
     fake_state = {"smartFields": []}
@@ -306,7 +313,18 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
     monkeypatch.setattr(src.local_server, "get_times_used", lambda: 3)
     monkeypatch.setattr(dto, "build_state", build_state)
     monkeypatch.setattr(dto, "build_settings", lambda _smart_fields: fake_settings)
+    monkeypatch.setattr(dto, "build_tutor_prompts", list)
+    monkeypatch.setattr(
+        dto, "build_tutor_settings", lambda: {"responseLanguage": "auto"}
+    )
+    fake_instructions = {"globalInstructions": None, "noteTypes": []}
+    monkeypatch.setattr(dto, "build_tutor_instructions", lambda: fake_instructions)
+    monkeypatch.setattr(dto, "build_tutor_excluded_fields", list)
     monkeypatch.setattr(src.local_server, "get_version", lambda: "2.23.9")
+    shown_card = {"target": {"mode": "review", "cardId": 7}, "encounterId": "e1"}
+    monkeypatch.setattr(
+        src.local_server.tutor_target_service, "current_target_event", shown_card
+    )
 
     server = _make_server()
     async with TestClient(TestServer(_make_app(server))) as client:
@@ -330,15 +348,45 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
             feature_flags=src.local_server.flags,
             times_used=3,
             settings=fake_settings,
+            tutor_prompts=[],
+            tutor_settings={"responseLanguage": "auto"},
+            tutor_instructions=fake_instructions,
+            tutor_excluded_fields=[],
             app_version="2.23.9",
             install_id="test-install-id",
         )
+
+        # A tutor that connects mid-review learns which card is showing.
+        event = await _read_sse_event(resp)
+        assert event["event"] == "anki.activeTargetChanged"
+        assert json.loads(event["data"]) == shown_card
 
         # Ephemeral events are forwarded with their payload.
         event_bus.publish(BrowserSelectionChanged({"note": None, "count": 2}))
         event = await _read_sse_event(resp)
         assert event["event"] == "anki.browserSelectionChanged"
         assert json.loads(event["data"]) == {"note": None, "count": 2}
+
+        event_bus.publish(ActiveTargetChanged({"target": None, "encounterId": "e2"}))
+        event = await _read_sse_event(resp)
+        assert event["event"] == "anki.activeTargetChanged"
+        assert json.loads(event["data"]) == {"target": None, "encounterId": "e2"}
+
+        # Journal events are each delivered, in order, even in one batch.
+        for event in (
+            TutorRecordAppended({"seq": 0}),
+            TutorJournalCleared(),
+            TutorRecordAppended({"seq": 0}),
+            TutorRecordAppended({"seq": 1}),
+        ):
+            event_bus.publish(event)
+        delivered = [await _read_sse_event(resp) for _ in range(4)]
+        assert [(e["event"], json.loads(e["data"])) for e in delivered] == [
+            ("tutor.recordAppended", {"seq": 0}),
+            ("tutor.cleared", {}),
+            ("tutor.recordAppended", {"seq": 0}),
+            ("tutor.recordAppended", {"seq": 1}),
+        ]
 
         # Invalidation triggers a fresh whole-state push.
         event_bus.publish(StateInvalidated())
@@ -1033,6 +1081,23 @@ async def test_notes_search_returns_a_random_sample(real_collection):
         )
         seen |= {note["id"] for note in body["result"]["notes"]}
     assert len(seen) > 5
+
+
+@pytest.mark.asyncio
+async def test_notes_search_says_which_cards_are_suspended(real_collection):
+    col = real_collection
+    note = col.new_note(col.models.by_name("Basic (and reversed card)"))
+    note["Front"] = "慣れる"
+    note["Back"] = "to get used to"
+    col.add_note(note, col.decks.id("Default"))
+    col.sched.suspend_cards([note.cards()[1].id])
+
+    _, body = await _post_command("notes.search", {"query": "慣れる"})
+
+    assert body["result"]["notes"][0]["cards"] == [
+        {"cardType": "Card 1", "suspended": False},
+        {"cardType": "Card 2", "suspended": True},
+    ]
 
 
 @pytest.mark.asyncio
