@@ -71,15 +71,6 @@ class WebAppDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         app_url = QUrl(url)
         self._web_view = SmartNotesWebView(app_url, self)
-        # Media previews finish after an async provider request, outside the
-        # original Run-button gesture. Allow the requested result to play.
-        web_settings = self._web_view.settings()
-        if web_settings is None:
-            raise RuntimeError("Smart Notes webview settings are unavailable")
-        web_settings.setAttribute(
-            QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,
-            False,
-        )
         self._web_view.setUrl(app_url)
         layout.addWidget(self._web_view)
 
@@ -139,6 +130,15 @@ class SmartNotesWebView(QWebEngineView):
         page = _SmartNotesWebPage(app_url, self)
         page.setBackgroundColor(QColor(CANVAS_COLOR))
         self.setPage(page)
+        # Media previews and the tutor's read-aloud audio finish after an async
+        # provider request, outside the gesture that asked for them. Let them play.
+        web_settings = self.settings()
+        if web_settings is None:
+            raise RuntimeError("Smart Notes webview settings are unavailable")
+        web_settings.setAttribute(
+            QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture,
+            False,
+        )
 
     def createWindow(self, type: QWebEnginePage.WebWindowType) -> QWebEngineView:
         return SmartNotesWebView(self._app_url, self)
