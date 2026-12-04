@@ -366,10 +366,25 @@ async def open_field_menu(payload: dict[str, Any]) -> dict[str, Any]:
     return {"opened": payload["index"]}
 
 
+def _browser() -> Any:
+    """The one visible Browser window, found by its class rather than its
+    title, which Anki translates."""
+    from aqt.browser.browser import Browser
+
+    browsers = [
+        w
+        for w in QApplication.topLevelWidgets()
+        if isinstance(w, Browser) and w.isVisible()
+    ]
+    if len(browsers) != 1:
+        raise ValueError(f"Expected one open Browser, found {len(browsers)}")
+    return browsers[0]
+
+
 def open_notes_menu(payload: dict[str, Any]) -> dict[str, Any]:
     """Opens the Browser's notes (table) context menu as a right-click on the
     selection would."""
-    browser = _editor("Browse").parentWindow
+    browser = _browser()
     view = browser.table._view
     point = view.visualRect(view.currentIndex()).center()
     QTimer.singleShot(0, lambda: view.customContextMenuRequested.emit(point))
@@ -384,7 +399,7 @@ def open_sidebar_menu(payload: dict[str, Any]) -> dict[str, Any]:
         "notetype": (SidebarItemType.NOTETYPE,),
     }[payload["kind"]]
     name: str = payload["name"]
-    sidebar = _editor("Browse").parentWindow.sidebar
+    sidebar = _browser().sidebar
     item = sidebar.find_item(
         lambda i: i.item_type in kinds and name in (i.name, i.full_name)
     )
