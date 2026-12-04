@@ -119,6 +119,7 @@ class FakeEditor:
         self.parentWindow = SimpleNamespace(
             destroyed=FakeSignal(),
             isActiveWindow=lambda: False,
+            isVisible=lambda: True,
             deck_chooser=SimpleNamespace(selected_deck_id=7),
         )
         self.reloads = 0
@@ -716,6 +717,31 @@ def test_focus_inside_the_docked_tutor_keeps_the_target(
         assert target is not None and target["handle"]["mode"] == "add"
     else:
         # Elsewhere in the main window, the Add window's card is let go.
+        assert target is None
+
+
+@pytest.mark.parametrize("browser_open", [True, False])
+def test_the_main_window_keeps_an_open_browsers_card(
+    monkeypatch: pytest.MonkeyPatch, browser_open: bool
+) -> None:
+    editor = FakeEditor(
+        TutorMockNote({"Front": "dog", "Back": "perro"}, note_id=42),
+        EditorMode.BROWSER,
+    )
+    review_window(monkeypatch)
+    cast(Any, target_module.mw).state = "deckBrowser"
+    service = TutorTargetService()
+    service.activate_editor(cast(Editor, editor))
+    editor.parentWindow.isVisible = lambda: browser_open
+
+    service.on_focus_changed(
+        cast(Any, SimpleNamespace(window=lambda: target_module.mw))
+    )
+
+    target = service.current_target_event["target"]
+    if browser_open:
+        assert target is not None and target["handle"]["mode"] == "edit"
+    else:
         assert target is None
 
 

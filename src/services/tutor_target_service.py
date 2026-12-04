@@ -232,6 +232,20 @@ class TutorTargetService:
             card = getattr(getattr(mw, "reviewer", None), "card", None)
             if getattr(mw, "state", None) == "review" and card is not None:
                 self.activate_reviewer(card)
+                return
+            # Outside review the main window shows no card, so an open
+            # Browser's selection stays the tutor's card.
+            browser = next(
+                (
+                    binding.editor
+                    for binding in self._editor_bindings.values()
+                    if binding.editor.editorMode == EditorMode.BROWSER
+                    and binding.editor.parentWindow.isVisible()
+                ),
+                None,
+            )
+            if browser is not None:
+                self.activate_editor(browser)
             else:
                 self._publish(None)
 
