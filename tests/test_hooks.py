@@ -18,7 +18,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Optional, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -279,6 +279,57 @@ def test_version_stamp_without_write_access_logs_below_error(
 
     assert error_logs == []
     assert len(warning_logs) == 1
+
+
+@pytest.mark.parametrize(
+    ("prior_version", "add_on_updated"),
+    [("2.29.1", True), ("2.30.0", False), (None, False)],
+)
+def test_the_web_loader_knows_the_add_on_was_just_updated(
+    monkeypatch: pytest.MonkeyPatch,
+    tutor_config: SimpleNamespace,
+    prior_version: Optional[str],
+    add_on_updated: bool,
+) -> None:
+    tutor_config.last_seen_version = prior_version
+    start = MagicMock()
+    monkeypatch.setattr(hooks, "get_version", lambda: "2.30.0")
+    monkeypatch.setattr(hooks.web_loader, "start", start)
+    for name in [
+        "get_install_id",
+        "refresh_feature_flags",
+        "watch_trial_end",
+        "app_state",
+        "sentry",
+        "run_async_in_background",
+    ]:
+        monkeypatch.setattr(hooks, name, MagicMock())
+
+    vars(hooks)["_on_start_actions"]()
+
+    start.assert_called_once_with(add_on_updated=add_on_updated)
+
+
+def test_an_upgrade_shows_the_tutor_intro_once_the_new_build_is_ready(
+    monkeypatch: pytest.MonkeyPatch, tutor_config: SimpleNamespace
+) -> None:
+    tutor_config.last_seen_version = "2.29.1"
+    tutor_config.did_see_tutor_intro = False
+    waiting: list[Any] = []
+    open_web_app = MagicMock()
+    monkeypatch.setattr(hooks, "get_version", lambda: "2.30.1")
+    monkeypatch.setattr(hooks, "mw", MagicMock())
+    monkeypatch.setattr(hooks.web_loader, "when_ready", waiting.append)
+    monkeypatch.setattr(hooks, "open_tutor", MagicMock())
+    monkeypatch.setattr(hooks, "open_web_app", open_web_app)
+
+    vars(hooks)["_stamp_version_and_show_first_load_window"]()
+    open_web_app.assert_not_called()
+
+    (open_intro,) = waiting
+    open_intro()
+    open_web_app.assert_called_once_with(hooks.TUTOR_INTRO_SCREEN)
+    assert tutor_config.did_see_tutor_intro is True
 
 
 @pytest.mark.parametrize("was_open", [True, False])

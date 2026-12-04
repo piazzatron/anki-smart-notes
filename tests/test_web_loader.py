@@ -23,6 +23,7 @@ import json
 import zipfile
 from pathlib import Path
 from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -165,6 +166,52 @@ def test_a_fresh_install_reads_the_catalog_of_its_first_download(
     voice = plan_voice(paid, rules)
     assert voice is not None
     assert voice.voice_id == "en-US-Standard-C"
+
+
+def test_after_an_update_the_window_waits_for_the_build_named_for_the_new_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("src.web_loader.get_version", lambda: "2.30.0")
+    monkeypatch.setattr("src.web_loader.WEB_BUILDS_DIR", tmp_path)
+    monkeypatch.setattr("src.web_loader.LOCAL_BUILD_DIR", tmp_path / "no-local-build")
+    monkeypatch.setattr("src.web_loader.env.environment", "PROD")
+    monkeypatch.setattr("src.web_loader.threading.Thread", MagicMock())
+    monkeypatch.setattr("src.web_loader._track", lambda *_: None)
+    monkeypatch.setattr("src.web_loader.run_on_main", lambda work: work())
+    # The build the previous add-on version ran, which this one could also run.
+    _install(tmp_path, 14, "2.29.1")
+    zip_bytes = _build(32, "2.30.0")
+    latest = {
+        "build": 32,
+        "url": "zip",
+        "sha256": hashlib.sha256(zip_bytes).hexdigest(),
+    }
+    online = False
+
+    async def get(url: str, **_: str) -> bytes:
+        if not online:
+            raise OSError("offline")
+        return zip_bytes if url == "zip" else json.dumps(latest).encode()
+
+    monkeypatch.setattr("src.web_loader._get", get)
+    loader = WebLoader()
+    loader.start(add_on_updated=True)
+    # The intro window Smart Notes opens at startup.
+    intro = MagicMock()
+    loader.when_ready(intro)
+
+    # Offline: the loading page, with its error, and never build 14.
+    loader.select_for_window()
+    loader.check()
+    assert loader.serving_dir is None
+    assert loader.failed is True
+    intro.assert_not_called()
+
+    # Try again, online: the new build, though the window opened before it came.
+    online = True
+    loader.check()
+    assert loader.serving_build == 32
+    intro.assert_called_once()
 
 
 def test_serving_a_build_without_catalog_files_is_reported(

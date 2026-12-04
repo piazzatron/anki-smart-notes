@@ -25,6 +25,7 @@ import shutil
 import threading
 import time
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -35,7 +36,7 @@ from . import env
 from .constants import get_server_url
 from .database import get_user_files_path
 from .logger import logger
-from .utils import get_version
+from .utils import get_version, run_on_main
 from .web_catalog import load_web_catalog
 
 # Downloaded builds, one folder per build number. Anki keeps user_files across
@@ -115,7 +116,6 @@ async def _get(url: str, **params: str) -> bytes:
 def _track(event: str, properties: dict[str, Any]) -> None:
     # Imported here: telemetry imports the API client, which imports this.
     from .telemetry import track_event
-    from .utils import run_on_main
 
     # track_event starts a Qt background op, which the main thread must create.
     run_on_main(lambda: track_event(event, properties))
@@ -143,14 +143,22 @@ class WebLoader:
         # Dev builds' window loads Vite; this makes it load the downloaded builds
         # from the local server instead, like a release (`cli/sn webbuild window`).
         self.served_in_dev = False
+        # On the first start after the add-on's version changed, no build
+        # already on disk is served: windows wait on the loading page until a
+        # check has fetched the one our server names for this version.
+        self.add_on_updated = False
+        # Windows Smart Notes opens on its own, waiting for a build to serve.
+        self._on_ready: list[Callable[[], None]] = []
+        self._ready_lock = threading.Lock()
         self._checking = threading.Lock()
         self._started = False
 
-    def start(self) -> None:
+    def start(self, *, add_on_updated: bool) -> None:
         """Checks for a new build now and every few hours while Anki runs."""
         if self._started:
             return
         self._started = True
+        self.add_on_updated = add_on_updated
 
         def run() -> None:
             while True:
@@ -170,7 +178,8 @@ class WebLoader:
         builds = installed_builds(WEB_BUILDS_DIR)
         chosen = self._choose(builds)
         self._serve(chosen)
-        for build in builds:
+        # Nothing is pruned while waiting on a new build, which may be on disk.
+        for build in builds if chosen else []:
             if build != chosen and build.number != self.target:
                 shutil.rmtree(build.path, ignore_errors=True)
 
@@ -219,15 +228,45 @@ class WebLoader:
                     "web_app_download_failed",
                     {"stage": stage, "first_install": first_install},
                 )
-                # Without any build the window can't open, so it's an error;
-                # otherwise the window still works with the one on disk.
-                if self.serving_dir is None and not installed_builds(WEB_BUILDS_DIR):
+                # Without a build to serve the window can't open, so it's an
+                # error; otherwise the window still works with the one on disk.
+                if self.serving_dir is None and not self._choose(
+                    installed_builds(WEB_BUILDS_DIR)
+                ):
                     logger.error(f"Couldn't download the web app ({stage}): {e}")
                 else:
                     logger.warning(f"Couldn't update the web app ({stage}): {e}")
 
             if self.serving_dir is None:
                 self._serve(self._choose(installed_builds(WEB_BUILDS_DIR)))
+
+            with self._ready_lock:
+                waiting = self._on_ready if self._ready() else []
+                if waiting:
+                    self._on_ready = []
+            for open_windows in waiting:
+                run_on_main(open_windows)
+
+    def when_ready(self, open_windows: Callable[[], None]) -> None:
+        """Runs `open_windows` once a window would be served a build rather than
+        the loading page: now, or on the main thread after the check that brings
+        one. For windows Smart Notes opens on its own at startup, which would
+        otherwise show the loading page or, after an update, wait on it."""
+        with self._ready_lock:
+            ready = self._ready()
+            if not ready:
+                self._on_ready.append(open_windows)
+        if ready:
+            open_windows()
+
+    def _ready(self) -> bool:
+        if env.environment == "DEV" and not self.served_in_dev:
+            return True
+        if (LOCAL_BUILD_DIR / "index.html").exists():
+            return True
+        return self.serving_dir is not None or bool(
+            self._choose(installed_builds(WEB_BUILDS_DIR))
+        )
 
     def update_ready(self) -> bool:
         """Whether a build other than the one served is here to switch to."""
@@ -277,6 +316,8 @@ class WebLoader:
         self.loading_since = None
 
     def _choose(self, builds: list[Build]) -> Optional[Build]:
+        if self.add_on_updated and self.target is None:
+            return None
         compatible = [
             build
             for build in builds

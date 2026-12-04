@@ -413,7 +413,11 @@ def _on_start_actions() -> None:
     # background requests creating it at once would each write a different one.
     get_install_id()
     refresh_feature_flags()
-    web_loader.start()
+    # Before the version is stamped, so the loader can still tell it changed.
+    prior_version = config.last_seen_version
+    web_loader.start(
+        add_on_updated=bool(prior_version) and prior_version != get_version()
+    )
 
     watch_trial_end()
     app_state.update_account_state()
@@ -448,16 +452,23 @@ def _stamp_version_and_show_first_load_window() -> None:
             open_web_app()
             return
 
+        # After an update, these wait for the web build made for this version,
+        # since an older one may not have their screens.
         if not config.did_see_tutor_intro:
-            config.did_see_tutor_intro = True
-            # The tutor opens docked first, so the intro over it can point at it.
-            open_tutor()
-            open_web_app(TUTOR_INTRO_SCREEN)
+
+            def open_intro() -> None:
+                config.did_see_tutor_intro = True
+                # The tutor opens docked first, so the intro over it can point
+                # at it.
+                open_tutor()
+                open_web_app(TUTOR_INTRO_SCREEN)
+
+            web_loader.when_ready(open_intro)
             return
 
         if is_new_major_or_minor_version(current_version, prior_version):
             config.changelog_since = prior_version
-            open_web_app(WHATS_NEW_SCREEN)
+            web_loader.when_ready(lambda: open_web_app(WHATS_NEW_SCREEN))
     except PermissionError as e:
         # The add-on folder isn't writable for this OS user (e.g. a shared Anki
         # folder owned by another account), so Anki can't save our config.
@@ -501,12 +512,13 @@ def on_main_window(processor: NoteProcessor):
         # After start-up settles, so the local server is up and the main
         # window has its size for the dock. Unless the intro or welcome screen
         # has opened it already: showing it again would take the focus from
-        # that window.
+        # that window. Not on the loading page or, after an update, an older
+        # build without the tutor.
         def reopen_tutor() -> None:
             if not is_tutor_open():
                 open_tutor()
 
-        mw.progress.single_shot(1000, reopen_tutor)
+        mw.progress.single_shot(1000, lambda: web_loader.when_ready(reopen_tutor))
 
     _on_start_actions()
 
