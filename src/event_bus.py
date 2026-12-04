@@ -81,6 +81,14 @@ class FeedbackRequested:
     """Ephemeral: open the web UI's feedback dialog."""
 
 
+@dataclass(frozen=True)
+class NewSmartFieldRequested:
+    """Ephemeral: open the main window's field editor on a new Smart Field for
+    this note type."""
+
+    note_type_id: int
+
+
 WebEvent = Union[
     StateInvalidated,
     BrowserSelectionChanged,
@@ -90,6 +98,7 @@ WebEvent = Union[
     TutorRecordAppended,
     TutorJournalCleared,
     FeedbackRequested,
+    NewSmartFieldRequested,
 ]
 
 

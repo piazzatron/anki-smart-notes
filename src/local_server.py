@@ -46,6 +46,7 @@ from .event_bus import (
     ActiveTargetChanged,
     BrowserSelectionChanged,
     FeedbackRequested,
+    NewSmartFieldRequested,
     ScreenRequested,
     StateInvalidated,
     TutorJournalCleared,
@@ -149,6 +150,11 @@ def web_app_url(screen: Optional[str] = None) -> str:
     )
 
 
+def no_smart_fields_url(note_type_id: int) -> str:
+    """The small window offering a new Smart Field for notes that have none."""
+    return f"{web_app_url(NO_SMART_FIELDS_SCREEN)}&noteTypeId={note_type_id}"
+
+
 def tutor_url() -> str:
     if env.environment == "DEV" and not web_loader.served_in_dev:
         return f"{WEB_APP_DEV_URL}?screen=tutor"
@@ -162,6 +168,7 @@ def _app_base_url() -> str:
 
 
 CHAT_SETTINGS_SCREEN = "tutor-settings"
+NO_SMART_FIELDS_SCREEN = "no-smart-fields"
 
 # The 1×1 transparent GIF /connect.gif answers with, so the site's <img> fires
 # onload.
@@ -219,6 +226,10 @@ def _web_event(event: WebEvent) -> bytes:
         return _sse_event("ui.upgradeRequested", {"feature": event.feature})
     if isinstance(event, FeedbackRequested):
         return _sse_event("ui.feedbackRequested", {})
+    if isinstance(event, NewSmartFieldRequested):
+        return _sse_event(
+            "ui.newSmartFieldRequested", {"noteTypeId": event.note_type_id}
+        )
     if isinstance(event, TutorRecordAppended):
         return _sse_event("tutor.recordAppended", event.record)
     if isinstance(event, TutorJournalCleared):
@@ -1010,9 +1021,9 @@ def _run_open_browser(payload: dict[str, Any]) -> None:
 def _run_window_opened(payload: dict[str, Any]) -> None:
     # Reported once the window has loaded, so the event and every request after
     # it carry the window's Amplitude session. The main window's session is the
-    # one global session: the tutor, open alongside it, leaves it alone.
+    # one global session: the tutor and other small windows leave it alone.
     opened = dto.parse_ui_window_opened(payload)
-    if opened.get("window") != "tutor":
+    if opened.get("window", "main") == "main":
         api.amplitude_session_id = opened["amplitudeSessionId"]
     track_event("smart_notes_window_opened")
 
@@ -1070,6 +1081,20 @@ def _run_close_web_app(_: dict[str, Any]) -> None:
     app_windows.close_web_app()
 
 
+def _run_create_smart_field_for(payload: dict[str, Any]) -> None:
+    # From the no-Smart-Fields window, which gives way to the main window's editor.
+    app_windows.close_no_smart_fields_window()
+    # The request navigates an open window itself, so it gets no screen request.
+    app_windows.open_web_app_window(
+        web_app_url("fields"),
+        request=NewSmartFieldRequested(int(payload["noteTypeId"])),
+    )
+
+
+def _run_close_no_smart_fields(_: dict[str, Any]) -> None:
+    app_windows.close_no_smart_fields_window()
+
+
 def _run_open_tutor_settings(_: dict[str, Any]) -> None:
     app_windows.open_web_app_window(
         web_app_url(CHAT_SETTINGS_SCREEN), CHAT_SETTINGS_SCREEN
@@ -1111,6 +1136,8 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "ui.copyText": _run_copy_text,
     "ui.closeTutor": _run_close_tutor,
     "ui.closeWebApp": _run_close_web_app,
+    "ui.newSmartField": _run_create_smart_field_for,
+    "ui.closeNoSmartFields": _run_close_no_smart_fields,
     "changelog.get": _run_get_whats_new,
     "ui.openSignIn": _run_open_sign_in,
     "ui.openSmartFields": _run_open_smart_fields,

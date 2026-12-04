@@ -279,6 +279,17 @@ def selection_actions(card_ids: Sequence[int]) -> SelectionActions:
     )
 
 
+def most_common_note_type(card_ids: Sequence[int]) -> Optional[int]:
+    """The note type most of the cards' notes have, counting each note once."""
+    if not mw or not mw.col or not mw.col.db or not card_ids:
+        return None
+    return mw.col.db.scalar(
+        "select mid from notes where id in "
+        f"(select nid from cards where id in {ids2str(card_ids)}) "
+        "group by mid order by count(*) desc limit 1"
+    )
+
+
 def fillable_card(card_ids: Sequence[int], field_name: str) -> Optional[int]:
     """The first of the cards (checking at most `_CARDS_TO_CHECK`) on which the
     editor can generate `field_name`, with Smart Fields resolved by the card's

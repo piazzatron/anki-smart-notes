@@ -18,7 +18,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import asyncio
-import re
+import sqlite3
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional, cast
@@ -319,8 +319,9 @@ class FakeModels:
 
 
 class FakeAnkiDb:
-    """The collection's SQL for the cards and notes tables, as code that reads
-    them directly queries it: rows come back in table order, not query order."""
+    """The collection's cards and notes tables in an in-memory SQLite, for code
+    that queries them directly. Without a primary key, rows come back in table
+    order, not query order, as they can from Anki."""
 
     def __init__(
         self,
@@ -329,12 +330,18 @@ class FakeAnkiDb:
         notes: Optional[list[tuple[int, int, str]]] = None,
     ) -> None:
         # (card id, note id, deck id) and (note id, note type id, "\x1f"-joined fields)
-        self.tables = {"cards": cards or [], "notes": notes or []}
+        self.db = sqlite3.connect(":memory:")
+        self.db.execute("create table cards (id int, nid int, did int)")
+        self.db.execute("create table notes (id int, mid int, flds text)")
+        self.db.executemany("insert into cards values (?, ?, ?)", cards or [])
+        self.db.executemany("insert into notes values (?, ?, ?)", notes or [])
 
     def all(self, sql: str) -> list[tuple[Any, ...]]:
-        table = re.search(r"from (\w+)", sql).group(1)  # type: ignore
-        ids = {int(i) for i in re.findall(r"\d+", sql.split(" in ", 1)[1])}
-        return [row for row in self.tables[table] if row[0] in ids]
+        return self.db.execute(sql).fetchall()
+
+    def scalar(self, sql: str) -> Any:
+        row = self.db.execute(sql).fetchone()
+        return row[0] if row else None
 
 
 class FakeCollection:

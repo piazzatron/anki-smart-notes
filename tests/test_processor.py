@@ -45,6 +45,7 @@ from fixtures import (
 import src.note_proccessor
 import src.utils.notes_utils
 from src.api_client import OutOfCreditsError, UserDisplayableError
+from src.event_bus import UpgradeRequested
 from src.note_proccessor import BatchResult
 from src.web_catalog import load_web_catalog
 
@@ -681,7 +682,7 @@ def test_daily_card_limit_opens_upgrade_sheet_instead_of_message(monkeypatch):
         DailyCardLimitError("You've generated 20 cards today.", status=429)
     )
 
-    assert opened == [{"upgrade_feature": "dailyLimit"}]
+    assert opened == [{"request": UpgradeRequested("dailyLimit")}]
     assert messages == []
 
 
@@ -1369,7 +1370,7 @@ def test_free_plan_batch_opens_upgrade_sheet_instead_of_generating(monkeypatch):
 
     processor.process_cards_with_progress([1, 2], on_success=None)
 
-    assert opened == [{"upgrade_feature": "batch"}]
+    assert opened == [{"request": UpgradeRequested("batch")}]
     assert background_ops == []
     assert not processor.batch_in_progress
 

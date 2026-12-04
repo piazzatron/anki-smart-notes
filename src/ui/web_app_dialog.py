@@ -46,7 +46,13 @@ class WebAppDialog(QDialog):
     local server. All state and logic live behind the URL it loads (see
     specs/web-ui-architecture.md in the top-level repo)."""
 
-    def __init__(self, url: str, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        url: str,
+        parent: Optional[QWidget] = None,
+        *,
+        size: tuple[int, int] = (PREFERRED_DIALOG_WIDTH, PREFERRED_DIALOG_HEIGHT),
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Smart Notes")
         self.setStyleSheet(f"QDialog {{ background: {CANVAS_COLOR}; }}")
@@ -55,15 +61,10 @@ class WebAppDialog(QDialog):
             raise RuntimeError("Smart Notes dialog screen is unavailable")
 
         available_size = screen.availableGeometry().size()
+        width, height = size
         self.resize(
-            min(
-                PREFERRED_DIALOG_WIDTH,
-                int(available_size.width() * MAX_SCREEN_USAGE_RATIO),
-            ),
-            min(
-                PREFERRED_DIALOG_HEIGHT,
-                int(available_size.height() * MAX_SCREEN_USAGE_RATIO),
-            ),
+            min(width, int(available_size.width() * MAX_SCREEN_USAGE_RATIO)),
+            min(height, int(available_size.height() * MAX_SCREEN_USAGE_RATIO)),
         )
 
         layout = QVBoxLayout(self)

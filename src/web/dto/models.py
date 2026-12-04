@@ -313,8 +313,8 @@ class UiOpenBrowserPayload(TypedDict, total=False):
 
 
 class _UiWindowOpenedOptions(TypedDict, total=False):
-    # The tutor leaves the main window's Amplitude session alone.
-    window: Literal["main", "tutor"]
+    # Only the main window sets the Amplitude session.
+    window: Literal["main", "tutor", "noSmartFields"]
 
 
 class UiWindowOpenedPayload(_UiWindowOpenedOptions):

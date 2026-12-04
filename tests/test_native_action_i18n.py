@@ -80,3 +80,7 @@ def test_native_action_catalogs_are_complete_and_preserve_product_terms() -> Non
         assert "{field}" in catalog["regenerate_field_tip"]
         assert "{filled}" in catalog["batch_cancelled"]
         assert "{total}" in catalog["batch_cancelled"]
+        assert "{filled}" in catalog["batch_filled"]
+        assert "{total}" in catalog["batch_filled"]
+        assert "{count}" in catalog["batch_failed"]
+        assert "{count}" in catalog["batch_skipped"]

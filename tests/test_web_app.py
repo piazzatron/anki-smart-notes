@@ -108,9 +108,7 @@ def test_open_web_app_refreshes_account(monkeypatch: pytest.MonkeyPatch) -> None
     web_app.open_web_app()
 
     account_state.update_account_state.assert_called_once_with()
-    opener.assert_called_once_with(
-        "http://app", None, upgrade_feature=None, feedback=False
-    )
+    opener.assert_called_once_with("http://app", None, request=None)
 
 
 def test_open_web_app_window_creates_a_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,7 +138,7 @@ def test_open_web_app_window_raises_and_navigates_an_open_dialog(
     monkeypatch.setattr(app_windows.event_bus, "publish", published.append)
 
     app_windows.open_web_app_window(
-        "http://app", "tutor-settings", upgrade_feature="voice"
+        "http://app", "tutor-settings", request=UpgradeRequested("voice")
     )
 
     dialog.raise_.assert_called_once_with()

@@ -24,6 +24,7 @@ import pytest
 from fixtures import MockAppState
 
 from src.api_client import UserDisplayableError
+from src.event_bus import UpgradeRequested
 from src.ui import custom_prompt
 from src.ui.custom_prompt import CustomImagePrompt, CustomTTSPrompt
 
@@ -145,5 +146,5 @@ def test_custom_tts_offers_upgrade_for_voices_the_plan_lacks(
         assert started == []
         assert prompt._loading is False
         assert opened == (
-            [{"upgrade_feature": "voice"}] if outcome == "upgrades" else []
+            [{"request": UpgradeRequested("voice")}] if outcome == "upgrades" else []
         )

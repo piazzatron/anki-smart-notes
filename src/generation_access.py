@@ -30,6 +30,7 @@ from .app_state import (
     is_free_plan,
 )
 from .config import config
+from .event_bus import UpgradeRequested
 from .generation_events import SkipReason, track_skipped
 from .logger import logger
 from .models import GenerationSurface
@@ -69,7 +70,7 @@ def ensure_paid_feature_available(
     if not is_free_plan():
         return True
 
-    open_web_app(upgrade_feature=feature)
+    open_web_app(request=UpgradeRequested(feature))
     if surface:
         track_skipped("free_plan_lock", surface)
     return False
@@ -78,7 +79,7 @@ def ensure_paid_feature_available(
 def open_daily_limit_upgrade_ui() -> None:
     """A free user reached today's note cap. Opening Smart Notes refreshes the
     account, so the UI shows the new count under the upgrade sheet."""
-    open_web_app(upgrade_feature="dailyLimit")
+    open_web_app(request=UpgradeRequested("dailyLimit"))
 
 
 def open_generation_blocked_ui() -> None:

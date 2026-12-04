@@ -50,6 +50,10 @@ NativeActionKey = Literal[
     "fill_note_tip",
     "regenerate_note_tip",
     "batch_cancelled",
+    "batch_filled",
+    "batch_failed",
+    "batch_skipped",
+    "batch_all_failed",
 ]
 
 _LOCALE_BY_LOWERCASE = {locale.lower(): locale for locale in NATIVE_ACTION_TRANSLATIONS}

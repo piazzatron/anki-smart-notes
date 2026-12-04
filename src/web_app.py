@@ -23,6 +23,7 @@ from aqt.qt import QTimer, QWebEngineProfile
 from aqt.utils import supportText
 
 from .app_state import app_state
+from .event_bus import WebEvent
 from .local_server import (
     WindowLoad,
     ensure_local_server_started,
@@ -61,11 +62,10 @@ def _prepare_window() -> bool:
 def open_web_app(
     screen: Optional[str] = None,
     *,
-    upgrade_feature: Optional[str] = None,
-    feedback: bool = False,
+    request: Optional[WebEvent] = None,
 ) -> None:
-    """Open or raise the Smart Notes window, optionally on the upgrade sheet for
-    a feature the account's plan doesn't include, or on the feedback dialog."""
+    """Open or raise the Smart Notes window, optionally sending it `request`, an
+    ephemeral event that opens a sheet or dialog (`open_web_app_window`)."""
     if not _prepare_window():
         return
 
@@ -73,8 +73,7 @@ def open_web_app(
     dialog = open_web_app_window(
         web_app_url(screen),
         screen,
-        upgrade_feature=upgrade_feature,
-        feedback=feedback,
+        request=request,
     )
     if dialog is not None:
         QTimer.singleShot(

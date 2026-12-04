@@ -24,13 +24,7 @@ from aqt.qt import QWidget
 
 from ..api_client import api
 from ..config import config
-from ..event_bus import (
-    FeedbackRequested,
-    ScreenRequested,
-    UpgradeRequested,
-    WebEvent,
-    event_bus,
-)
+from ..event_bus import ScreenRequested, WebEvent, event_bus
 from ..logger import logger
 from ..web_loader import web_loader
 from .tutor_window import TutorWindow
@@ -38,32 +32,36 @@ from .web_app_dialog import WebAppDialog
 
 _web_app_dialog: Optional[WebAppDialog] = None
 _tutor_window: Optional[TutorWindow] = None
+_no_smart_fields_window: Optional[WebAppDialog] = None
+
+# The no-Smart-Fields window fits its message and two buttons.
+NO_SMART_FIELDS_WINDOW_SIZE = (420, 340)
+
+
+def _select_build_if_none_open() -> None:
+    # A build only changes while no window is open on it.
+    if (
+        _web_app_dialog is None
+        and _tutor_window is None
+        and _no_smart_fields_window is None
+    ):
+        web_loader.select_for_window()
 
 
 def open_web_app_window(
     url: str,
     screen: Optional[str] = None,
     *,
-    upgrade_feature: Optional[str] = None,
-    feedback: bool = False,
+    request: Optional[WebEvent] = None,
 ) -> Optional[WebAppDialog]:
     """Shows the main window at `url`, or raises the one already open, optionally
-    on the upgrade sheet for a feature the account's plan doesn't include, or on
-    the feedback dialog.
-    Returns the window when it's newly opened.
+    sending it `request`: an ephemeral event that opens a sheet or dialog, like
+    `UpgradeRequested`. Returns the window when it's newly opened.
 
-    An open webview cannot be re-pointed through its URL, so a screen or upgrade
-    sheet for one that is already up is asked for over the event channel it is
-    listening on."""
+    An open webview cannot be re-pointed through its URL, so a screen or request
+    for one that is already up is sent over the event channel it is listening on."""
     global _web_app_dialog
 
-    request: Optional[WebEvent] = (
-        UpgradeRequested(upgrade_feature)
-        if upgrade_feature is not None
-        else FeedbackRequested()
-        if feedback
-        else None
-    )
     if _web_app_dialog is not None:
         _web_app_dialog.raise_()
         _web_app_dialog.activateWindow()
@@ -76,8 +74,7 @@ def open_web_app_window(
     if request is not None:
         event_bus.publish_to_next_subscriber(request)
 
-    if _tutor_window is None:
-        web_loader.select_for_window()
+    _select_build_if_none_open()
     dialog = WebAppDialog(url, mw)
     _web_app_dialog = dialog
 
@@ -107,9 +104,7 @@ def open_tutor_window(url: str) -> None:
         _tutor_window.show(config.tutor_docked)
         return
 
-    # A build only changes while no window is open on it.
-    if _web_app_dialog is None:
-        web_loader.select_for_window()
+    _select_build_if_none_open()
     window = TutorWindow(url, config.tutor_docked)
     _tutor_window = window
 
@@ -136,6 +131,38 @@ def focus_tutor() -> None:
     """Gives keyboard focus back to the open tutor."""
     if _tutor_window is not None:
         _tutor_window.focus()
+
+
+def open_no_smart_fields_window(url: str, parent: QWidget) -> None:
+    """Shows the small window offering a new Smart Field, over `parent` (the
+    Browser), replacing one that's already open."""
+    global _no_smart_fields_window
+
+    close_no_smart_fields_window()
+    _select_build_if_none_open()
+    window = WebAppDialog(url, parent, size=NO_SMART_FIELDS_WINDOW_SIZE)
+    _no_smart_fields_window = window
+
+    def clear(_: object) -> None:
+        global _no_smart_fields_window
+        if _no_smart_fields_window is window:
+            _no_smart_fields_window = None
+
+    window.finished.connect(clear)
+    # Closing the Browser deletes the window without finishing it.
+    window.destroyed.connect(clear)
+    window.show()
+    window.raise_()
+    window.activateWindow()
+
+
+def close_no_smart_fields_window() -> None:
+    global _no_smart_fields_window
+
+    window = _no_smart_fields_window
+    _no_smart_fields_window = None
+    if window is not None:
+        window.close()
 
 
 def is_tutor_open() -> bool:

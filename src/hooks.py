@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any, Optional
 
-from anki.cards import Card
+from anki.cards import Card, CardId
 from anki.collection import Collection, OpChanges
 from anki.decks import DeckId
 from anki.hooks import note_will_be_added
@@ -43,7 +43,7 @@ from .app_state import app_state
 from .config import config, get_install_id
 from .database.migrations import run_migrations
 from .decks import deck_id_to_name_map
-from .event_bus import event_bus
+from .event_bus import FeedbackRequested, event_bus
 from .feature_flags import refresh_feature_flags
 from .generation_access import ensure_generation_available, watch_trial_end
 from .generation_events import (
@@ -52,7 +52,11 @@ from .generation_events import (
     on_typing,
     watch_editor,
 )
-from .local_server import ensure_local_server_started, stop_local_server
+from .local_server import (
+    ensure_local_server_started,
+    no_smart_fields_url,
+    stop_local_server,
+)
 from .logger import cleanup_logger, logger
 from .note_proccessor import BatchResult, NoteProcessor
 from .review_time_evaluator import ReviewTimeEvaluator
@@ -60,7 +64,13 @@ from .sentry import sentry, with_sentry
 from .services.tutor_journal import tutor_journal
 from .tasks import run_async_in_background
 from .telemetry import track_click, track_event
-from .ui.app_windows import close_tutor, close_web_app, is_tutor_open
+from .ui.app_windows import (
+    close_no_smart_fields_window,
+    close_tutor,
+    close_web_app,
+    is_tutor_open,
+    open_no_smart_fields_window,
+)
 from .ui.changelog import (
     TUTOR_INTRO_SCREEN,
     WHATS_NEW_SCREEN,
@@ -81,11 +91,13 @@ from .ui.generate_affordances import (
     generate_from_banner,
     is_editor,
     missing_inputs_message,
+    most_common_note_type,
     on_add_cards_did_change_deck,
     on_operation_did_execute as on_banner_operation_did_execute,
     refresh_banner,
     refresh_editor,
     schedule_editor_refresh,
+    selection_actions,
     set_editor_busy,
     show_generated_note,
     with_editor_card,
@@ -291,37 +303,39 @@ def _generate_editor_field(
     e.call_after_note_saved(lambda: with_editor_card(e, generate), keepFocus=True)
 
 
+def batch_summary(result: BatchResult) -> str:
+    """The message a finished Browser batch shows, in Anki's language."""
+    # A cancelled batch's unfinished notes aren't skipped or failed, so it
+    # reports only how far it got.
+    if result.cancelled:
+        return native_action_text("batch_cancelled").format(
+            filled=len(result.updated), total=result.total
+        )
+    if not result.updated and result.failed:
+        return native_action_text("batch_all_failed")
+
+    parts = [
+        native_action_text("batch_filled").format(
+            filled=len(result.updated), total=result.total
+        )
+    ]
+    if result.failed:
+        parts.append(
+            native_action_text("batch_failed").format(count=len(result.failed))
+        )
+    if result.skipped:
+        parts.append(
+            native_action_text("batch_skipped").format(count=len(result.skipped))
+        )
+    return " ".join(parts)
+
+
 def _make_on_batch_success(
     browser: browser.Browser,  # type: ignore
 ) -> Callable[[BatchResult], None]:
     def wrapped_on_batch_success(result: BatchResult):
         browser.on_all_or_selected_rows_changed()
-        updated, errors, skipped = result.updated, result.failed, result.skipped
-
-        def pluralize(word: str, count: int) -> str:
-            return f"{count} {word}{'s' if count != 1 else ''}"
-
-        # A cancelled batch's unfinished notes aren't skipped or failed, so it
-        # reports only how far it got.
-        if result.cancelled:
-            show_message_box(
-                native_action_text("batch_cancelled").format(
-                    filled=len(updated), total=result.total
-                )
-            )
-        elif not len(updated) and len(errors):
-            show_message_box("All notes failed. Try again soon.")
-        elif len(errors) or len(skipped):
-            parts = [f"Processed {pluralize('note', len(updated))} successfully"]
-            if len(errors):
-                parts.append(f"{pluralize('note', len(errors))} failed")
-            if len(skipped):
-                parts.append(f"{pluralize('note', len(skipped))} skipped")
-            show_message_box(". ".join(parts) + ".")
-        else:
-            show_message_box(
-                f"Processed {pluralize('note', len(updated))} successfully."
-            )
+        show_message_box(batch_summary(result))
 
     return wrapped_on_batch_success
 
@@ -355,6 +369,30 @@ def on_browser_will_show(processor: NoteProcessor, b: browser.Browser) -> None: 
     QShortcut(QKeySequence(GENERATE_SHORTCUT), b, activated=on_shortcut)  # type: ignore
 
 
+def generate_selected_cards(
+    processor: NoteProcessor,
+    browser: browser.Browser,  # type: ignore
+    cards: Sequence[CardId],
+) -> None:
+    """The Browser's right-click Generate Smart Fields: fills the selected notes,
+    or, when none has a Smart Field, offers to make one instead of a batch that
+    would skip them all."""
+    if not ensure_generation_available("browser_batch"):
+        return
+
+    if not selection_actions(cards).has_smart_fields:
+        note_type_id = most_common_note_type(cards)
+        if note_type_id is not None:
+            open_no_smart_fields_window(no_smart_fields_url(note_type_id), browser)
+        return
+
+    processor.process_cards_with_progress(
+        cards,
+        on_success=_make_on_batch_success(browser),
+        overwrite_fields=False,
+    )
+
+
 @_with_processor  # type: ignore
 def on_browser_context(processor: NoteProcessor, browser: browser.Browser, menu: QMenu):  # type: ignore
     item = QAction(f"✨ {native_action_text('generate_smart_fields')}", menu)
@@ -365,14 +403,7 @@ def on_browser_context(processor: NoteProcessor, browser: browser.Browser, menu:
 
     def wrapped():
         track_click("browser.context_generate")
-        if not ensure_generation_available("browser_batch"):
-            return
-
-        processor.process_cards_with_progress(
-            cards,
-            on_success=_make_on_batch_success(browser),
-            overwrite_fields=False,
-        )
+        generate_selected_cards(processor, browser, cards)
 
     item.triggered.connect(wrapped)
 
@@ -519,7 +550,7 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     def open_feedback_from_menu() -> None:
         track_click(f"menu.feedback.{window}")
-        open_web_app(feedback=True)
+        open_web_app(request=FeedbackRequested())
 
     feedback_action.triggered.connect(lambda _: open_feedback_from_menu())
     menu.addAction(feedback_action)
@@ -632,6 +663,7 @@ def cleanup() -> None:
     config.tutor_was_open = is_tutor_open()
     close_tutor()
     close_web_app()
+    close_no_smart_fields_window()
     stop_local_server()
 
     global _review_time_evaluator, _add_time_evaluator

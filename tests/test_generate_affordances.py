@@ -27,6 +27,7 @@ from typing import Any, Optional, cast
 import pytest
 from fixtures import NOTE_TYPE_ID, FakeAnkiDb, use_temp_sqlite
 
+import src.hooks as hooks
 import src.ui.generate_affordances
 import src.utils.notes_utils
 from src import addon_files
@@ -41,6 +42,7 @@ from src.ui.generate_affordances import (
     SelectionActions,
     fillable_smart_fields,
     missing_inputs,
+    most_common_note_type,
     refresh_banner,
     refresh_editor,
     selection_actions,
@@ -447,6 +449,58 @@ def test_fillable_card_resolves_smart_fields_by_the_card_deck(
     )
 
     assert fillable_card([1, 2], "Back") == 2
+
+
+def test_most_common_note_type_counts_each_note_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Note 10 has three cards, but notes 20 and 30 are two notes of type 2.
+    install_collection(
+        monkeypatch,
+        cards=[(1, 10, 1), (2, 10, 1), (3, 10, 1), (4, 20, 1), (5, 30, 1)],
+        notes=[(10, 1, ""), (20, 2, ""), (30, 2, "")],
+    )
+
+    assert most_common_note_type([1, 2, 3, 4, 5]) == 2
+
+
+@pytest.mark.parametrize(
+    ("has_smart_field", "batched", "offered"),
+    [(True, True, None), (False, False, NOTE_TYPE_ID)],
+)
+def test_browser_generate_offers_a_smart_field_when_none_would_fill(
+    monkeypatch: pytest.MonkeyPatch,
+    has_smart_field: bool,
+    batched: bool,
+    offered: Optional[int],
+) -> None:
+    if has_smart_field:
+        add_smart_field("Back")
+    install_collection(
+        monkeypatch,
+        cards=[(1, 10, 1), (2, 20, 1), (3, 30, 1)],
+        notes=[
+            (10, NOTE_TYPE_ID, "word\x1f\x1f"),
+            (20, NOTE_TYPE_ID, "word\x1f\x1f"),
+            (30, 456, "word\x1f\x1f"),
+        ],
+    )
+    opened: list[Any] = []
+    batches: list[Any] = []
+    monkeypatch.setattr(hooks, "ensure_generation_available", lambda _: True)
+    monkeypatch.setattr(hooks, "no_smart_fields_url", lambda note_type_id: note_type_id)
+    monkeypatch.setattr(
+        hooks, "open_no_smart_fields_window", lambda url, _: opened.append(url)
+    )
+    processor = SimpleNamespace(
+        process_cards_with_progress=lambda cards, **_: batches.append(cards)
+    )
+
+    hooks.generate_selected_cards(
+        cast(Any, processor), cast(Any, object()), cast(Any, [1, 2, 3])
+    )
+
+    assert (batches == [[1, 2, 3]], opened) == (batched, [offered] if offered else [])
 
 
 def test_browser_reports_its_banner_once_with_what_it_offered(

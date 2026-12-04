@@ -41,6 +41,7 @@ from aqt import (
 
 from ..api_client import DailyCardLimitError, UserDisplayableError
 from ..app_state import allowed_voices, is_capacity_remaining
+from ..event_bus import UpgradeRequested
 from ..field_resolver import field_resolver
 from ..generation_access import open_daily_limit_upgrade_ui
 from ..image_provider import ImageResponse
@@ -441,7 +442,9 @@ class CustomTTSPrompt(CustomPrompt):
         # A voice the plan doesn't include (on the free plan, anything but a
         # Google Standard voice) opens the upgrade sheet instead.
         if not is_voice_allowed(voice, allowed_voices()):
-            self._close_for_upgrade(lambda: open_web_app(upgrade_feature="voice"))
+            self._close_for_upgrade(
+                lambda: open_web_app(request=UpgradeRequested("voice"))
+            )
             return
 
         async def get_tts_response():

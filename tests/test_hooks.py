@@ -24,7 +24,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import src.hooks as hooks
-from src.note_proccessor import NoteProcessor
+from src.note_proccessor import BatchResult, NoteProcessor
 
 
 @pytest.fixture(autouse=True)
@@ -296,3 +296,27 @@ def test_profile_cleanup_remembers_whether_the_tutor_was_open(
 
     assert tutor_config.tutor_was_open is was_open
     assert closed == [True]
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ((3, 0, 0, False), "Filled 3 of 3 notes."),
+        ((1, 1, 2, False), "Filled 1 of 4 notes. 1 failed. 2 skipped."),
+        ((0, 2, 0, False), "All notes failed. Try again soon."),
+        ((1, 0, 0, True), "Cancelled. 1 of 5 notes were filled."),
+    ],
+)
+def test_batch_summary_reports_each_outcome(
+    counts: tuple[int, int, int, bool], expected: str
+) -> None:
+    updated, failed, skipped, cancelled = counts
+    result = BatchResult(
+        updated=[MagicMock()] * updated,
+        failed=[MagicMock()] * failed,
+        skipped=[MagicMock()] * skipped,
+        total=5 if cancelled else updated + failed + skipped,
+        cancelled=cancelled,
+    )
+
+    assert hooks.batch_summary(result) == expected
