@@ -1002,6 +1002,9 @@ def _run_open_browser(payload: dict[str, Any]) -> None:
         open_anki_browser()
     else:
         open_browser_on_field(target.note_type_id, target.deck_id, target.field_name)
+    # Only the first-field guide opens it on a field.
+    source = "other" if target is None else "first_field_guide"
+    track_event("ui_view", {"surface": "browser", "source": source})
 
 
 def _run_window_opened(payload: dict[str, Any]) -> None:

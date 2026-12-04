@@ -68,6 +68,7 @@ from ..models.smart_fields import SmartField, TTSSmartFieldSettings
 from ..prompt_fields import get_prompt_fields
 from ..prompt_helpers import html_to_text
 from ..services.smart_field_service import smart_field_service
+from ..telemetry import track_event
 from ..utils.notes_utils import note_decks
 from .i18n import native_action_text
 
@@ -713,6 +714,30 @@ def refresh_banner(b: Browser) -> None:
         return
     summary = native_action_text("notes_selected").format(count=actions.note_count)
     update_generate_banner(banner, summary, actions, one_note=False)
+    track_banner_view(b, actions)
+
+
+def track_banner_view(b: Browser, actions: SelectionActions) -> None:
+    """Sends `ui_view` for the Browser's generate banner, above the table or in
+    its editor pane, the first time the window shows it, with what it offered."""
+    if not actions.has_smart_fields or getattr(b, "_smart_notes_banner_viewed", False):
+        return
+    b._smart_notes_banner_viewed = True  # type: ignore
+
+    if actions.can_generate:
+        generate = "enabled"
+    elif actions.has_empty:
+        generate = "inputs_empty"
+    else:
+        generate = "all_filled"
+    track_event(
+        "ui_view",
+        {
+            "surface": "browser.generate_banner",
+            "selected_notes": actions.note_count,
+            "generate": generate,
+        },
+    )
 
 
 def generate_from_banner(b: Browser) -> bool:
@@ -1420,6 +1445,8 @@ def _draw_editor(
         actions = note_actions(values_by_name, smart_fields)
         update_generate_banner(banner, "", actions, one_note=True)
         _show_banner_working(banner, working)
+        if isinstance(e.parentWindow, Browser):
+            track_banner_view(e.parentWindow, actions)
 
 
 def on_add_cards_did_change_deck(_: int) -> None:

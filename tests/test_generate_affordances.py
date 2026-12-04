@@ -447,3 +447,36 @@ def test_fillable_card_resolves_smart_fields_by_the_card_deck(
     )
 
     assert fillable_card([1, 2], "Back") == 2
+
+
+def test_browser_reports_its_banner_once_with_what_it_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.ui.generate_affordances import track_banner_view
+
+    add_smart_field("Back")
+    install_collection(
+        monkeypatch,
+        cards=[(1, 10, 1), (2, 11, 1)],
+        notes=[
+            (10, NOTE_TYPE_ID, "\x1fdone\x1f"),
+            (11, NOTE_TYPE_ID, "\x1f\x1f"),
+        ],
+    )
+    views: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        src.ui.generate_affordances, "track_event", lambda _, props: views.append(props)
+    )
+    browser = SimpleNamespace()
+
+    # Back is empty on the second note, but its Front input is too.
+    track_banner_view(cast(Any, browser), selection_actions([1, 2]))
+    track_banner_view(cast(Any, browser), selection_actions([1]))
+
+    assert views == [
+        {
+            "surface": "browser.generate_banner",
+            "selected_notes": 2,
+            "generate": "inputs_empty",
+        }
+    ]

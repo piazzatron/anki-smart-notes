@@ -1002,6 +1002,8 @@ async def test_open_browser_command_dispatch(monkeypatch):
     fake_dto.parse_ui_open_browser.return_value = None
     open_anki_browser = MagicMock()
     monkeypatch.setattr(src.local_server, "open_anki_browser", open_anki_browser)
+    track_event = MagicMock()
+    monkeypatch.setattr(src.local_server, "track_event", track_event)
 
     server = _make_server()
     async with TestClient(TestServer(_make_app(server))) as client:
@@ -1015,6 +1017,9 @@ async def test_open_browser_command_dispatch(monkeypatch):
         assert (await resp.json()) == {"ok": True}
         fake_dto.parse_ui_open_browser.assert_called_once_with({})
         open_anki_browser.assert_called_once_with()
+        track_event.assert_called_once_with(
+            "ui_view", {"surface": "browser", "source": "other"}
+        )
 
 
 @pytest.fixture
