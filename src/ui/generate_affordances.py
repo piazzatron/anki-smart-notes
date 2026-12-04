@@ -732,21 +732,53 @@ def track_banner_view(b: Browser, actions: SelectionActions) -> None:
     if not actions.has_smart_fields or getattr(b, "_smart_notes_banner_viewed", False):
         return
     b._smart_notes_banner_viewed = True  # type: ignore
-
-    if actions.can_generate:
-        generate = "enabled"
-    elif actions.has_empty:
-        generate = "inputs_empty"
-    else:
-        generate = "all_filled"
     track_event(
         "ui_view",
         {
             "surface": "browser.generate_banner",
             "selected_notes": actions.note_count,
-            "generate": generate,
+            "generate": _generate_state(actions),
         },
     )
+
+
+def _generate_state(actions: SelectionActions) -> str:
+    """Whether the banner's Generate is enabled, or the reason its tooltip gives
+    for being disabled."""
+    if actions.can_generate:
+        return "enabled"
+    return "inputs_empty" if actions.has_empty else "all_filled"
+
+
+def guide_note_controls(card: Card, field_name: str) -> dict[str, Any]:
+    """What the editor's generate controls offer on the card's note, as the
+    first-field guide's `ui_view` properties: the banner's two buttons and
+    `field_name`'s own button, worked out as `_draw_editor` draws them."""
+    note = card.note()
+    smart_fields = smart_field_service.get_smart_fields_for_note(
+        note.mid, card.did, include_global=True
+    )
+    values = {name.lower(): value for name, value in note.items()}
+    actions = note_actions(values, smart_fields)
+
+    if field_name.lower() not in {f.target_field_name.lower() for f in smart_fields}:
+        field_button = "hidden"
+    elif missing_inputs(values, smart_fields, field_name):
+        field_button = "inputs_empty"
+    else:
+        field_button = "enabled"
+    if not actions.has_smart_fields:
+        generate = regenerate = "hidden"
+    else:
+        generate = _generate_state(actions)
+        regenerate = "enabled" if actions.can_regenerate else "nothing_to_regenerate"
+    return {
+        "generate": generate,
+        "regenerate": regenerate,
+        "field_button": field_button,
+        # The pulse plays on the field's button whenever it's drawn.
+        "pulsed": field_button != "hidden",
+    }
 
 
 def generate_from_banner(b: Browser) -> bool:

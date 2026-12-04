@@ -25,11 +25,13 @@ ANK-679), so the add-on exposes the data and leaves interpreting it to the web a
 """
 
 import random
+import re
 from dataclasses import dataclass
 from typing import Optional
 
+from anki.collection import SearchNode
 from anki.errors import SearchError
-from anki.models import NotetypeDict
+from anki.models import NotetypeDict, NotetypeId
 from anki.notes import Note
 from aqt import mw
 
@@ -44,6 +46,33 @@ class NoteSearchResult:
 class NoteTypeDescription:
     note_type: NotetypeDict
     note_count: int
+
+
+def escape_field_name(name: str) -> str:
+    """A field name for a `"Field:..."` search, where *, _, \\ and " are special."""
+    return re.sub(r'([\\*_"])', r"\\\1", name)
+
+
+def field_fill_counts(note_type_id: int, field_name: str) -> dict[str, int]:
+    """How many of the note type's notes, in any deck, have the field filled and
+    empty, as the `smartFields.create` result. Main thread only."""
+    if not mw or not mw.col:
+        return {}
+    col = mw.col
+    note_type = col.models.get(NotetypeId(note_type_id))
+    if not note_type:
+        return {}
+    # `Field:` matches an empty field.
+    empty = len(
+        col.find_notes(
+            f'{col.build_search_string(SearchNode(note=note_type["name"]))} '
+            f'"{escape_field_name(field_name)}:"'
+        )
+    )
+    return {
+        "filledNotes": col.models.use_count(note_type) - empty,
+        "emptyNotes": empty,
+    }
 
 
 def search_notes(query: str, limit: int) -> NoteSearchResult:

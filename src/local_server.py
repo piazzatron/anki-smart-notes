@@ -60,7 +60,11 @@ from .logger import logger
 from .review_claim import get_review_claim_state, send_review_claim
 from .sentry import sentry
 from .services import auth_service, settings_service
-from .services.notes_service import describe_note_types, search_notes
+from .services.notes_service import (
+    describe_note_types,
+    field_fill_counts,
+    search_notes,
+)
 from .services.prompt_test_service import (
     pick_random_test_card,
     prepare_image_prompt_test,
@@ -742,9 +746,12 @@ class LocalServer:
 # after each Smart Field change.
 
 
-def _run_create_smart_field(payload: dict[str, Any]) -> None:
-    smart_field_service.create_smart_field(dto.parse_smart_field_create(payload))
+def _run_create_smart_field(payload: dict[str, Any]) -> dict[str, int]:
+    smart_field = dto.parse_smart_field_create(payload)
+    smart_field_service.create_smart_field(smart_field)
     tutor_target_service.refresh()
+    # For the web UI's smart_field_saved event.
+    return field_fill_counts(smart_field.note_type_id, smart_field.target_field_name)
 
 
 def _run_update_smart_field(payload: dict[str, Any]) -> None:
@@ -1009,13 +1016,18 @@ def _run_tutor_clear(_: dict[str, Any]) -> None:
 
 def _run_open_browser(payload: dict[str, Any]) -> None:
     target = dto.parse_ui_open_browser(payload)
+    # Only the first-field guide opens it on a field.
     if target is None:
         open_anki_browser()
+        view = {"source": "other"}
     else:
-        open_browser_on_field(target.note_type_id, target.deck_id, target.field_name)
-    # Only the first-field guide opens it on a field.
-    source = "other" if target is None else "first_field_guide"
-    track_event("ui_view", {"surface": "browser", "source": source})
+        view = {
+            "source": "first_field_guide",
+            **open_browser_on_field(
+                target.note_type_id, target.deck_id, target.field_name
+            ),
+        }
+    track_event("ui_view", {"surface": "browser", **view})
 
 
 def _run_window_opened(payload: dict[str, Any]) -> None:

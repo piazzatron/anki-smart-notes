@@ -17,9 +17,9 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-import re
-from typing import Optional
+from typing import Any, Optional
 
+from anki.cards import CardId
 from anki.collection import SearchNode
 from anki.decks import DeckId
 from anki.models import NotetypeId
@@ -30,21 +30,31 @@ def open_anki_browser() -> None:
     dialogs.open("Browser", mw)
 
 
-def open_browser_on_field(note_type_id: int, deck_id: int, field_name: str) -> None:
+def open_browser_on_field(
+    note_type_id: int, deck_id: int, field_name: str
+) -> dict[str, Any]:
     """Opens the Browser on a Smart Field's notes and selects one where generation
     can fill the field, so the generate banner is right there and enabled. Falls
-    back to a note with the field empty, then to the first note."""
+    back to a note with the field empty, then to the first note. Returns which
+    note it selected and what its generate controls offer, as `ui_view`
+    properties."""
     # Imported here: generate_affordances depends on this module.
+    from ..services.notes_service import escape_field_name
     from ..services.smart_field_service import smart_field_service
-    from .generate_affordances import fillable_card, pulse_editor, smart_field_inputs
+    from .generate_affordances import (
+        fillable_card,
+        guide_note_controls,
+        pulse_editor,
+        smart_field_inputs,
+    )
 
     if not mw or not mw.col:
-        return
+        return {}
     col = mw.col
 
     note_type = col.models.get(NotetypeId(note_type_id))
     if not note_type:
-        return
+        return {}
     # Readable searches, since the user sees them. A deck-specific Smart Field only
     # applies to its own deck.
     nodes = [SearchNode(note=note_type["name"])]
@@ -53,12 +63,8 @@ def open_browser_on_field(note_type_id: int, deck_id: int, field_name: str) -> N
         nodes.append(SearchNode(deck=deck["name"]))
     search = col.build_search_string(*nodes)
 
-    # `Field:` matches an empty field and `Field:_*` a filled one; * and _ are
-    # wildcards in field names.
-    def escape(name: str) -> str:
-        return re.sub(r'([\\*_"])', r"\\\1", name)
-
-    empty_search = f'{search} "{escape(field_name)}:"'
+    # `Field:` matches an empty field and `Field:_*` a filled one.
+    empty_search = f'{search} "{escape_field_name(field_name)}:"'
     smart_field = next(
         (
             f
@@ -75,12 +81,18 @@ def open_browser_on_field(note_type_id: int, deck_id: int, field_name: str) -> N
     # Narrow to cards with a filled input, then confirm by the banner's own rule
     # (markup alone is empty to it). Then check empty cards, for an input that
     # another Smart Field fills first.
-    filled_inputs = " or ".join(f'"{escape(name)}:_*"' for name in inputs)
+    filled_inputs = " or ".join(f'"{escape_field_name(name)}:_*"' for name in inputs)
     with_input = col.find_cards(f"{empty_search} ({filled_inputs})") if inputs else []
     card = fillable_card(with_input, field_name) or fillable_card(
         empty_cards, field_name
     )
-    cards = [card] if card else empty_cards or col.find_cards(search)
+    if card:
+        cards, selected_by = [card], "fillable"
+    elif empty_cards:
+        cards, selected_by = list(empty_cards), "field_empty"
+    else:
+        cards = list(col.find_cards(search))
+        selected_by = "first_card" if cards else "none_found"
 
     browser = dialogs.open("Browser", mw)
     if cards:
@@ -89,6 +101,19 @@ def open_browser_on_field(note_type_id: int, deck_id: int, field_name: str) -> N
     browser.search_for(search)
     if cards:
         browser.table.select_single_card(cards[0])
+
+    view: dict[str, Any] = {
+        "selected_by": selected_by,
+        "matched_notes": len(col.find_notes(search)),
+    }
+    if cards:
+        selected = col.get_card(CardId(cards[0]))
+        view = {
+            **view,
+            "note_id": selected.nid,
+            **guide_note_controls(selected, field_name),
+        }
+    return view
 
 
 def show_message_box(

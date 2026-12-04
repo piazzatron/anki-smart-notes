@@ -534,3 +534,53 @@ def test_browser_reports_its_banner_once_with_what_it_offered(
             "generate": "inputs_empty",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("front", "back", "smart_field", "expected"),
+    [
+        # Nothing to click: Back's only input, Front, is empty.
+        (
+            "",
+            "",
+            {},
+            ("inputs_empty", "nothing_to_regenerate", "inputs_empty", True),
+        ),
+        ("word", "", {}, ("enabled", "nothing_to_regenerate", "enabled", True)),
+        ("word", "x", {}, ("all_filled", "enabled", "enabled", True)),
+        # The banner counts only enabled Smart Fields; the field's button doesn't.
+        (
+            "word",
+            "",
+            {"enabled": False},
+            ("hidden", "hidden", "enabled", True),
+        ),
+        # A Smart Field for another deck draws nothing on this card.
+        (
+            "word",
+            "",
+            {"deck_id": OTHER_DECK},
+            ("hidden", "hidden", "hidden", False),
+        ),
+    ],
+)
+def test_guide_reports_what_the_selected_note_lets_the_user_click(
+    front: str, back: str, smart_field: dict[str, Any], expected: tuple[Any, ...]
+) -> None:
+    from src.ui.generate_affordances import guide_note_controls
+
+    add_smart_field("Back", **smart_field)
+    note = SimpleNamespace(
+        mid=NOTE_TYPE_ID,
+        items=lambda: [("Front", front), ("Back", back), ("Audio", "")],
+    )
+    card = SimpleNamespace(did=1, note=lambda: note)
+
+    controls = guide_note_controls(cast(Any, card), "Back")
+
+    assert (
+        controls["generate"],
+        controls["regenerate"],
+        controls["field_button"],
+        controls["pulsed"],
+    ) == expected
