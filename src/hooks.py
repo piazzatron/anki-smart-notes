@@ -67,12 +67,12 @@ from .telemetry import track_click, track_event
 from .ui.app_windows import (
     close_no_smart_fields_window,
     close_tutor,
+    close_tutor_intro_window,
     close_web_app,
     is_tutor_open,
     open_no_smart_fields_window,
 )
 from .ui.changelog import (
-    TUTOR_INTRO_SCREEN,
     WHATS_NEW_SCREEN,
     is_new_major_or_minor_version,
 )
@@ -108,7 +108,7 @@ from .ui.ui_utils import show_message_box
 from .utils import get_version
 from .utils.notes_utils import get_field_from_index, is_ai_field
 from .web.hook_adapters import setup_web_hooks
-from .web_app import open_tutor, open_web_app
+from .web_app import open_tutor, open_tutor_intro, open_web_app
 from .web_catalog import load_web_catalog
 from .web_loader import web_loader
 
@@ -459,9 +459,10 @@ def _stamp_version_and_show_first_load_window() -> None:
             def open_intro() -> None:
                 config.did_see_tutor_intro = True
                 # The tutor opens docked first, so the intro over it can point
-                # at it.
+                # at it. The intro is its own window, so closing it leaves
+                # just the tutor, not the main window.
                 open_tutor()
-                open_web_app(TUTOR_INTRO_SCREEN)
+                open_tutor_intro()
 
             web_loader.when_ready(open_intro)
             return
@@ -676,6 +677,7 @@ def cleanup() -> None:
     close_tutor()
     close_web_app()
     close_no_smart_fields_window()
+    close_tutor_intro_window()
     stop_local_server()
 
     global _review_time_evaluator, _add_time_evaluator

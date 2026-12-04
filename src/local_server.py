@@ -1089,8 +1089,8 @@ def _run_set_tutor_docked(payload: dict[str, Any]) -> None:
     app_windows.move_tutor(docked)
 
 
-def _run_close_web_app(_: dict[str, Any]) -> None:
-    app_windows.close_web_app()
+def _run_close_tutor_intro(_: dict[str, Any]) -> None:
+    app_windows.close_tutor_intro_window()
 
 
 def _run_create_smart_field_for(payload: dict[str, Any]) -> None:
@@ -1147,7 +1147,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.setInToolbar": _run_set_tutor_in_toolbar,
     "ui.copyText": _run_copy_text,
     "ui.closeTutor": _run_close_tutor,
-    "ui.closeWebApp": _run_close_web_app,
+    "ui.closeTutorIntro": _run_close_tutor_intro,
     "ui.newSmartField": _run_create_smart_field_for,
     "ui.closeNoSmartFields": _run_close_no_smart_fields,
     "changelog.get": _run_get_whats_new,

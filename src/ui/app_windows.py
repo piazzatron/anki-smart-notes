@@ -33,6 +33,7 @@ from .web_app_dialog import WebAppDialog
 _web_app_dialog: Optional[WebAppDialog] = None
 _tutor_window: Optional[TutorWindow] = None
 _no_smart_fields_window: Optional[WebAppDialog] = None
+_tutor_intro_window: Optional[WebAppDialog] = None
 
 # The no-Smart-Fields window fits its message and two buttons.
 NO_SMART_FIELDS_WINDOW_SIZE = (420, 340)
@@ -44,6 +45,7 @@ def _select_build_if_none_open() -> None:
         _web_app_dialog is None
         and _tutor_window is None
         and _no_smart_fields_window is None
+        and _tutor_intro_window is None
     ):
         web_loader.select_for_window()
 
@@ -154,6 +156,39 @@ def open_no_smart_fields_window(url: str, parent: QWidget) -> None:
     window.show()
     window.raise_()
     window.activateWindow()
+
+
+def open_tutor_intro_window(url: str) -> None:
+    """Shows the tutor intro in its own window, which an update opens once
+    beside the docked tutor."""
+    global _tutor_intro_window
+
+    if _tutor_intro_window is not None:
+        _tutor_intro_window.raise_()
+        return
+
+    _select_build_if_none_open()
+    window = WebAppDialog(url, mw)
+    _tutor_intro_window = window
+
+    def clear(_: object) -> None:
+        global _tutor_intro_window
+        if _tutor_intro_window is window:
+            _tutor_intro_window = None
+
+    window.finished.connect(clear)
+    window.show()
+    window.raise_()
+    window.activateWindow()
+
+
+def close_tutor_intro_window() -> None:
+    global _tutor_intro_window
+
+    window = _tutor_intro_window
+    _tutor_intro_window = None
+    if window is not None:
+        window.close()
 
 
 def close_no_smart_fields_window() -> None:

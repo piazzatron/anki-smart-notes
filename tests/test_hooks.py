@@ -317,18 +317,22 @@ def test_an_upgrade_shows_the_tutor_intro_once_the_new_build_is_ready(
     tutor_config.did_see_tutor_intro = False
     waiting: list[Any] = []
     open_web_app = MagicMock()
+    open_tutor_intro = MagicMock()
     monkeypatch.setattr(hooks, "get_version", lambda: "2.30.1")
     monkeypatch.setattr(hooks, "mw", MagicMock())
     monkeypatch.setattr(hooks.web_loader, "when_ready", waiting.append)
     monkeypatch.setattr(hooks, "open_tutor", MagicMock())
     monkeypatch.setattr(hooks, "open_web_app", open_web_app)
+    monkeypatch.setattr(hooks, "open_tutor_intro", open_tutor_intro)
 
     vars(hooks)["_stamp_version_and_show_first_load_window"]()
-    open_web_app.assert_not_called()
+    open_tutor_intro.assert_not_called()
 
     (open_intro,) = waiting
     open_intro()
-    open_web_app.assert_called_once_with(hooks.TUTOR_INTRO_SCREEN)
+    # The intro is its own window: closing it must not leave the main window.
+    open_tutor_intro.assert_called_once_with()
+    open_web_app.assert_not_called()
     assert tutor_config.did_see_tutor_intro is True
 
 

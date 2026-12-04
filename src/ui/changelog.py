@@ -23,7 +23,8 @@ from ..config import config
 from ..logger import logger
 from ..utils import get_version, load_file
 
-# Takeovers the main window opens on at start-up instead of a Qt dialog.
+# The tutor intro's own window, and the takeover the main window opens on
+# after a minor update.
 TUTOR_INTRO_SCREEN = "tutor-intro"
 WHATS_NEW_SCREEN = "whats-new"
 

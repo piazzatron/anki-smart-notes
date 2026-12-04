@@ -33,7 +33,12 @@ from .local_server import (
 )
 from .logger import logger
 from .sentry import with_sentry
-from .ui.app_windows import open_tutor_window, open_web_app_window
+from .ui.app_windows import (
+    open_tutor_intro_window,
+    open_tutor_window,
+    open_web_app_window,
+)
+from .ui.changelog import TUTOR_INTRO_SCREEN
 from .ui.ui_utils import show_message_box
 from .ui.web_app_dialog import WebAppDialog
 from .web_loader import web_loader
@@ -86,6 +91,12 @@ def open_web_app(
 def open_tutor() -> None:
     if _prepare_window():
         open_tutor_window(tutor_url())
+
+
+@with_sentry
+def open_tutor_intro() -> None:
+    if _prepare_window():
+        open_tutor_intro_window(web_app_url(TUTOR_INTRO_SCREEN))
 
 
 def _report_if_never_loaded(dialog: WebAppDialog, window_load: WindowLoad) -> None:
