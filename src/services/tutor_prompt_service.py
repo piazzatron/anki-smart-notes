@@ -35,26 +35,20 @@ if TYPE_CHECKING:
 MAX_TUTOR_PROMPTS = 8
 
 # The quick actions a new profile starts with: (label, prompt). Between them
-# they show off what the tutor does: explain, help remember, test, act on the
-# collection and tidy the card.
+# they show off explaining, making an image and audio, and tidying the card.
 STARTER_PROMPTS = [
-    ("Explain this card", "Explain this card to me."),
-    ("Mnemonic", "Give me a memorable mnemonic for this card."),
+    ("Explain card", "Explain this card to me."),
     (
-        "Quiz me",
-        "Quiz me on this card with one question, and don't give the answer away until I reply.",
+        "Add an image",
+        "Generate an image to help me remember this card, then ask me if I want to save it to the card.",
     ),
     (
-        "I keep missing this",
-        "I keep getting this card wrong. Tell me what makes it tricky and one way to remember it.",
+        "Speak it",
+        "Read the key word or phrase on this card aloud, then ask me if I want to save it to the card.",
     ),
     (
-        "Make related cards",
-        "Suggest three new cards that build on this one. Ask me which to add, then add them to this card's deck.",
-    ),
-    (
-        "Clean up this card",
-        "Clean up this card: fix typos, formatting and unclear wording without changing what it tests.",
+        "Simplify card",
+        "Look for ways to simplify and clean up this card and suggest them. Ask me if I want to make them before you edit anything.",
     ),
 ]
 
