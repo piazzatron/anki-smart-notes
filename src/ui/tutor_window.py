@@ -85,7 +85,7 @@ class TutorWindow(QObject):
     closed = pyqtSignal()
 
     def __init__(self, url: str, docked: bool) -> None:
-        if mw is None:
+        if not mw:
             raise RuntimeError("The tutor needs Anki's main window")
         super().__init__(mw)
         self._main = mw

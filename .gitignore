@@ -125,6 +125,7 @@ celerybeat.pid
 .env
 .env.local
 .venv
+.venv-newest
 env/
 venv/
 ENV/

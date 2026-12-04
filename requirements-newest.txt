@@ -1,0 +1,6 @@
+# The newest released Anki, which is what users update to. Overrides requirements.txt's
+# pins in .venv-newest (scripts/install-deps), where sn check, sn test and CI re-run the
+# plugin's checks and tests. Newer Anki needs protobuf 6+.
+anki==26.9.3
+aqt==26.9.3
+protobuf>=6,<8

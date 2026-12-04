@@ -43,7 +43,7 @@ Packaged builds include only the dependencies `scripts/build.sh` copies into `di
 
 ### Supported Anki versions
 
-Smart Notes supports Anki 2.1.50 and later, Qt6 builds only, since it imports `PyQt6` directly. Keep the AnkiWeb listing's version range to match. `requirements.txt` pins Anki 24.4.1 for development. CI also runs the checks and tests against the newest Anki release. To reproduce that locally, install the requirements into a scratch venv, then run `pip install "anki==X" "aqt==X" "protobuf>=6,<8"`. Run pyright from a copy of the folder without `.venv`, since `pyrightconfig.json` otherwise reads `.venv`.
+Smart Notes supports Anki 2.1.50 and later, Qt6 builds only, since it imports `PyQt6` directly. Keep the AnkiWeb listing's version range to match. `requirements.txt` pins Anki 24.4.1 for development. `cli/sn check plugin`, `cli/sn test plugin` (and so `cli/sn pr land`) and CI also run pyright and the tests against the newest Anki release, pinned in `requirements-newest.txt`, in the `.venv-newest` that `scripts/install-deps` builds (pyright through `pyrightconfig.newest.json`). Bump that pin when Anki releases.
 
 ## Credits
 

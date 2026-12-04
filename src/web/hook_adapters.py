@@ -98,7 +98,8 @@ def on_state_did_change(new_state: MainWindowState, old_state: MainWindowState) 
 def on_browser_row_changed(browser: Browser) -> None:
     try:
         event_bus.publish(BrowserSelectionChanged(_build_selection_payload(browser)))
-        if browser.isActiveWindow() and browser.editor is not None:
+        # Newer Anki's experimental editor (NewEditor) has no note for the tutor to follow.
+        if browser.isActiveWindow() and isinstance(browser.editor, Editor):
             tutor_target_service.activate_editor(browser.editor)
     except Exception as e:
         # Selection eventing is best-effort; never break the browser over it.
