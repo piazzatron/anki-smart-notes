@@ -429,9 +429,10 @@ def _icon_pixmap(
     return pixmap
 
 
-class _ElidedLabel(QLabel):
-    """One line of text that ends in "…" when it doesn't fit, so it never clips
-    and never squeezes the buttons beside it. The full text is its tooltip."""
+class _FittingLabel(QLabel):
+    """One line of text, shown whole or not at all, so it never clips and never
+    squeezes the buttons beside it. A cut-off count ("1 n…" for 11 notes) would
+    misread, so it isn't elided. The full text is its tooltip."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -442,18 +443,15 @@ class _ElidedLabel(QLabel):
     def set_full_text(self, text: str) -> None:
         self._full_text = text
         self.setToolTip(text)
-        self._elide()
+        self._fit()
 
     def resizeEvent(self, a0: Any) -> None:  # noqa: N802
         super().resizeEvent(a0)
-        self._elide()
+        self._fit()
 
-    def _elide(self) -> None:
-        self.setText(
-            self.fontMetrics().elidedText(
-                self._full_text, Qt.TextElideMode.ElideRight, self.width()
-            )
-        )
+    def _fit(self) -> None:
+        fits = self.fontMetrics().horizontalAdvance(self._full_text) <= self.width()
+        self.setText(self._full_text if fits else "")
 
 
 class _GenerateBanner(QFrame):
@@ -521,7 +519,7 @@ def _arrange_banner(banner: QFrame) -> None:
         if text and not button.property("working"):
             button.setText(text)
     # The text has no room beside stacked buttons.
-    banner.findChild(_ElidedLabel, "summary").setVisible(not stacked)
+    banner.findChild(_FittingLabel, "summary").setVisible(not stacked)
     banner.updateGeometry()
 
 
@@ -577,7 +575,7 @@ def make_generate_banner(
 
     # The buttons come first; the text, secondary, takes the rest of the row,
     # right-aligned.
-    summary = _ElidedLabel()
+    summary = _FittingLabel()
     summary.setObjectName("summary")
     summary.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     layout.addWidget(summary, 1)
@@ -620,7 +618,7 @@ def update_generate_banner(
         banner.hide()
         return
 
-    banner.findChild(_ElidedLabel, "summary").set_full_text(summary)
+    banner.findChild(_FittingLabel, "summary").set_full_text(summary)
 
     generate = banner.findChild(QPushButton, _GENERATE_NAME)
     _set_button_enabled(generate, actions.can_generate)
@@ -795,6 +793,10 @@ _EDITOR_CUES_JS = """
       }
       button.sn-gen:disabled { opacity: 0.45; cursor: not-allowed; }
       button.sn-gen.sn-blocked { opacity: 0.45; }
+      /* In a narrow editor the button wraps below the field's name, rather than
+         squeezing the name onto a line apart from its collapse arrow. */
+      .label-container:has(> .sn-cue) { flex-wrap: wrap; row-gap: 2px; }
+      .label-container:has(> .sn-cue) > .collapse-label { white-space: nowrap; }
       /* Draws the eye when the first-field guide opens the Browser here. */
       button.sn-gen.sn-pulse { animation: sn-pulse 1s ease-in-out 3; }
       @keyframes sn-pulse {
