@@ -496,6 +496,7 @@ def parse_tutor_prompts(payload: dict[str, Any]) -> list[TutorPrompt]:
             id=prompt["id"],
             label=_required_text(prompt["label"], "label"),
             prompt=_required_text(prompt["prompt"], "prompt text"),
+            starter=prompt.get("starter"),
         )
         for prompt in raw["prompts"]
     ]

@@ -20,7 +20,10 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 from pathlib import Path
 
 import pytest
+from yoyo import read_migrations
 
+import src.database.migrations
+from src.database.connection import get_sqlite_backend, open_database
 from src.database.migrations import apply_database_migrations
 from src.services.tutor_prompt_service import (
     MAX_TUTOR_PROMPTS,
@@ -54,8 +57,65 @@ def test_seeds_the_starter_prompt_for_a_new_profile() -> None:
     prompts = prompt_service_for_profile().get_tutor_prompts()
 
     assert [prompt.label for prompt in prompts] == [
-        label for label, _ in STARTER_PROMPTS
+        label for label, _ in STARTER_PROMPTS.values()
     ]
+
+
+def test_seeded_prompts_are_starters_until_the_user_edits_one() -> None:
+    service = prompt_service_for_profile()
+    [explain, *rest] = service.get_tutor_prompts()
+    assert [explain.starter, *(prompt.starter for prompt in rest)] == list(
+        STARTER_PROMPTS
+    )
+
+    # Web builds from before starters send an edited row with its key still set.
+    service.save_tutor_prompts(
+        [
+            TutorPrompt(
+                id=explain.id,
+                label="Förklara",
+                prompt="Förklara kortet.",
+                starter="explain",
+            ),
+            *rest,
+        ]
+    )
+
+    assert [
+        (prompt.label, prompt.starter) for prompt in service.get_tutor_prompts()
+    ] == [
+        ("Förklara", None),
+        *((prompt.label, prompt.starter) for prompt in rest),
+    ]
+
+
+def test_migration_keys_only_the_unedited_english_starters(tmp_path: Path) -> None:
+    database_path = str(tmp_path / "before_starter_keys.sqlite3")
+    migrations = read_migrations(
+        str(Path(src.database.migrations.__file__).with_name("db_migrations"))
+    ).filter(lambda migration: migration.id != "0014_tutor_starter_prompts")
+    with get_sqlite_backend(database_path) as backend:
+        backend.apply_migrations(backend.to_apply(migrations))
+    (explain_label, explain_prompt), (image_label, _) = (
+        STARTER_PROMPTS["explain"],
+        STARTER_PROMPTS["image"],
+    )
+    with open_database(database_path) as conn:
+        conn.executemany(
+            "INSERT INTO tutor_prompts (id, profile_name, label, prompt_text, position) VALUES (?, ?, ?, ?, ?)",
+            [
+                ("a", TEST_PROFILE, explain_label, explain_prompt, 0),
+                ("b", TEST_PROFILE, image_label, "Draw this card.", 1),
+            ],
+        )
+
+    apply_database_migrations(database_path)
+
+    with open_database(database_path) as conn:
+        rows = conn.execute(
+            "SELECT id, starter FROM tutor_prompts ORDER BY position"
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [("a", "explain"), ("b", None)]
 
 
 def test_does_not_reseed_a_profile_whose_prompts_were_all_deleted() -> None:
@@ -90,7 +150,9 @@ def test_prompts_are_scoped_to_the_open_profile() -> None:
 
     other = prompt_service_for_profile("second").get_tutor_prompts()
 
-    assert [prompt.label for prompt in other] == [label for label, _ in STARTER_PROMPTS]
+    assert [prompt.label for prompt in other] == [
+        label for label, _ in STARTER_PROMPTS.values()
+    ]
 
 
 def test_adding_a_prompt_appends_it_up_to_the_limit() -> None:
@@ -100,7 +162,7 @@ def test_adding_a_prompt_appends_it_up_to_the_limit() -> None:
 
     prompts = service.get_tutor_prompts()
     assert [prompt.label for prompt in prompts] == [
-        *(label for label, _ in STARTER_PROMPTS),
+        *(label for label, _ in STARTER_PROMPTS.values()),
         "Quiz me",
     ]
     assert prompts[-1].prompt == "Quiz me on this card."

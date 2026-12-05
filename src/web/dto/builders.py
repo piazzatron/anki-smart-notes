@@ -207,7 +207,12 @@ def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
 def build_tutor_prompts() -> list[TutorPromptDto]:
     """The open profile's saved chat prompts, in wire form."""
     return [
-        TutorPromptDto(id=prompt.id, label=prompt.label, prompt=prompt.prompt)
+        TutorPromptDto(
+            id=prompt.id,
+            label=prompt.label,
+            prompt=prompt.prompt,
+            starter=prompt.starter,
+        )
         for prompt in tutor_prompt_service.get_tutor_prompts()
     ]
 

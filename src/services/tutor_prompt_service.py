@@ -34,23 +34,25 @@ if TYPE_CHECKING:
 # The most quick actions the tutor shows.
 MAX_TUTOR_PROMPTS = 8
 
-# The quick actions a new profile starts with: (label, prompt). Between them
-# they show off explaining, making an image and audio, and tidying the card.
-STARTER_PROMPTS = [
-    ("Explain card", "Explain this card to me."),
-    (
+# The quick actions a new profile starts with, by starter key: (label, prompt).
+# Between them they show off explaining, making an image and audio, and tidying
+# the card. The web UI shows a starter's label and prompt in the UI language;
+# this English is what's stored.
+STARTER_PROMPTS = {
+    "explain": ("Explain card", "Explain this card to me."),
+    "image": (
         "Add an image",
         "Generate an image to help me remember this card, then ask me if I want to save it to the card.",
     ),
-    (
+    "speak": (
         "Speak it",
         "Read the key word or phrase on this card aloud, then ask me if I want to save it to the card.",
     ),
-    (
+    "simplify": (
         "Simplify card",
         "Look for ways to simplify and clean up this card and suggest them. Ask me if I want to make them before you edit anything.",
     ),
-]
+}
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,8 @@ class TutorPrompt:
     id: str
     label: str
     prompt: str
+    # A STARTER_PROMPTS key while the user hasn't edited it.
+    starter: str | None = None
 
 
 class TutorPromptService:
@@ -75,7 +79,7 @@ class TutorPromptService:
             self._seed_profile_once(conn, profile_name)
             rows = conn.execute(
                 """
-                SELECT id, label, prompt_text
+                SELECT id, label, prompt_text, starter
                 FROM tutor_prompts
                 WHERE profile_name = ?
                 ORDER BY position
@@ -84,7 +88,12 @@ class TutorPromptService:
             ).fetchall()
 
         return [
-            TutorPrompt(id=row["id"], label=row["label"], prompt=row["prompt_text"])
+            TutorPrompt(
+                id=row["id"],
+                label=row["label"],
+                prompt=row["prompt_text"],
+                starter=row["starter"],
+            )
             for row in rows
         ]
 
@@ -103,12 +112,25 @@ class TutorPromptService:
             conn.executemany(
                 """
                 INSERT INTO tutor_prompts (
-                    id, profile_name, label, prompt_text, position
+                    id, profile_name, label, prompt_text, starter, position
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 [
-                    (prompt.id, profile_name, prompt.label, prompt.prompt, position)
+                    (
+                        prompt.id,
+                        profile_name,
+                        prompt.label,
+                        prompt.prompt,
+                        # Web builds from before starters keep the key on an
+                        # edited row, so a row is a starter only while its
+                        # text is still that starter's.
+                        prompt.starter
+                        if STARTER_PROMPTS.get(prompt.starter or "")
+                        == (prompt.label, prompt.prompt)
+                        else None,
+                        position,
+                    )
                     for position, prompt in enumerate(prompts)
                 ],
             )
@@ -145,13 +167,15 @@ class TutorPromptService:
         conn.executemany(
             """
             INSERT INTO tutor_prompts (
-                id, profile_name, label, prompt_text, position
+                id, profile_name, label, prompt_text, starter, position
             )
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             [
-                (str(uuid.uuid4()), profile_name, label, prompt, position)
-                for position, (label, prompt) in enumerate(STARTER_PROMPTS)
+                (str(uuid.uuid4()), profile_name, label, prompt, starter, position)
+                for position, (starter, (label, prompt)) in enumerate(
+                    STARTER_PROMPTS.items()
+                )
             ],
         )
         self._mark_profile_seeded(conn, profile_name)

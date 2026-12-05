@@ -389,6 +389,9 @@ class TutorPromptDto(TypedDict):
     id: str
     label: str
     prompt: str
+    # Set on an unedited starter quick action, whose label and prompt the web
+    # UI shows in the UI language. Older web builds don't send it.
+    starter: NotRequired[str | None]
 
 
 class CardTitleDto(TypedDict):
