@@ -129,19 +129,6 @@ class TutorTargetService:
             }
         )
 
-    def offer_smart_field_tip(
-        self, session_id: str, kind: Literal["image", "audio", "text"]
-    ) -> None:
-        """Shows, once, the tip that a Smart Field could make `kind` for every
-        card, to someone who has no Smart Fields yet."""
-        if (
-            config.did_see_tutor_smart_field_tip
-            or smart_field_service.get_all_smart_fields()
-        ):
-            return
-        self.journal(session_id, {"type": "smart_field_tip", "kind": kind})
-        settings_service.mark_tutor_smart_field_tip_seen()
-
     def offer_web_search_note(self, session_id: str, call_id: str) -> None:
         """Puts, once, the note that web searches cost much more on the card
         asking about search `call_id`."""

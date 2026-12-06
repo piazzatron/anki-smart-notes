@@ -81,7 +81,7 @@ SETTINGS_DTO: dto.SettingsDto = {
     "didDismissDiscordPrompt": False,
     "didSeeFreePlanWelcome": False,
     "didSeeGeneratedPromptTip": False,
-    "didSeeTutorSmartFieldTip": False,
+    "didDismissTutorSmartFieldTip": False,
     "didSeeTutorWebSearchNote": False,
     "prefersWritingPrompts": False,
 }
@@ -431,7 +431,7 @@ def test_build_settings_reads_config(monkeypatch):
         did_dismiss_discord_prompt=True,
         did_see_free_plan_welcome=True,
         did_see_generated_prompt_tip=True,
-        did_see_tutor_smart_field_tip=False,
+        did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
         prefers_writing_prompts=True,
         tutor_docked=True,
@@ -452,7 +452,7 @@ def test_build_settings_reads_config(monkeypatch):
         "didDismissDiscordPrompt": True,
         "didSeeFreePlanWelcome": True,
         "didSeeGeneratedPromptTip": True,
-        "didSeeTutorSmartFieldTip": False,
+        "didDismissTutorSmartFieldTip": False,
         "didSeeTutorWebSearchNote": False,
         "prefersWritingPrompts": True,
         "tutorDocked": True,
@@ -479,7 +479,7 @@ def test_build_settings_seeds_the_prompt_mode_once(monkeypatch, smart_fields, ex
         did_dismiss_discord_prompt=False,
         did_see_free_plan_welcome=False,
         did_see_generated_prompt_tip=False,
-        did_see_tutor_smart_field_tip=False,
+        did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
         prefers_writing_prompts=None,
         tutor_docked=True,
@@ -782,6 +782,21 @@ def test_generation_defaults_survive_build_parse_round_trip():
     )
 
 
+def test_parse_settings_keeps_the_tip_dismissal_an_older_web_build_doesnt_send(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        dto.parsers, "config", SimpleNamespace(did_dismiss_tutor_smart_field_tip=True)
+    )
+    older = {
+        key: value
+        for key, value in SETTINGS_DTO.items()
+        if key != "didDismissTutorSmartFieldTip"
+    }
+
+    assert dto.parse_settings(older).did_dismiss_tutor_smart_field_tip is True
+
+
 def test_settings_survive_build_parse_round_trip(monkeypatch):
     config = SimpleNamespace(
         generate_at_review=True,
@@ -796,7 +811,7 @@ def test_settings_survive_build_parse_round_trip(monkeypatch):
         did_dismiss_discord_prompt=False,
         did_see_free_plan_welcome=True,
         did_see_generated_prompt_tip=True,
-        did_see_tutor_smart_field_tip=False,
+        did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
         prefers_writing_prompts=True,
         tutor_docked=True,
@@ -818,7 +833,7 @@ def test_settings_survive_build_parse_round_trip(monkeypatch):
         did_dismiss_discord_prompt=False,
         did_see_free_plan_welcome=True,
         did_see_generated_prompt_tip=True,
-        did_see_tutor_smart_field_tip=False,
+        did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
         prefers_writing_prompts=True,
     )

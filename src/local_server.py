@@ -995,11 +995,6 @@ def _run_tutor_append(payload: dict[str, Any]) -> dto.TutorRecordDto:
     return tutor_target_service.journal(append["sessionId"], append["message"])
 
 
-def _run_tutor_offer_smart_field_tip(payload: dict[str, Any]) -> None:
-    offer = dto.parse_tutor_offer_smart_field_tip(payload)
-    tutor_target_service.offer_smart_field_tip(offer["sessionId"], offer["kind"])
-
-
 def _run_tutor_offer_web_search_note(payload: dict[str, Any]) -> None:
     offer = dto.parse_tutor_offer_web_search_note(payload)
     tutor_target_service.offer_web_search_note(offer["sessionId"], offer["callId"])
@@ -1160,7 +1155,6 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.setSuspended": _run_tutor_set_suspended,
     "tutor.addNote": _run_tutor_add_note,
     "tutor.append": _run_tutor_append,
-    "tutor.offerSmartFieldTip": _run_tutor_offer_smart_field_tip,
     "tutor.offerWebSearchNote": _run_tutor_offer_web_search_note,
     "tutor.addPrompt": _run_add_tutor_prompt,
     "tutor.history": _run_tutor_history,

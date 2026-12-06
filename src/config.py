@@ -63,7 +63,7 @@ class Config:
     did_see_free_plan_welcome: bool
     did_see_generated_prompt_tip: bool
     # The tutor's one-time tip that a Smart Field could fill this in automatically.
-    did_see_tutor_smart_field_tip: bool
+    did_dismiss_tutor_smart_field_tip: bool
     # The tutor's one-time note, on its first web search card, that searches cost much more.
     did_see_tutor_web_search_note: bool
     # The prompt mode new text and image fields open in: the one last saved with.

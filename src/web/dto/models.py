@@ -94,7 +94,8 @@ class SettingsDto(TypedDict):
     didDismissDiscordPrompt: bool
     didSeeFreePlanWelcome: bool
     didSeeGeneratedPromptTip: bool
-    didSeeTutorSmartFieldTip: bool
+    # Web builds older than the add-on that added it don't send it.
+    didDismissTutorSmartFieldTip: NotRequired[bool]
     didSeeTutorWebSearchNote: bool
     prefersWritingPrompts: bool
     # Written by tutor.setDocked and tutor.setInToolbar, not settings.save.
@@ -536,11 +537,6 @@ class TutorSetDockedPayload(TypedDict):
 
 class TutorSetInToolbarPayload(TypedDict):
     inToolbar: bool
-
-
-class TutorOfferSmartFieldTipPayload(TypedDict):
-    sessionId: str
-    kind: Literal["image", "audio", "text"]
 
 
 class TutorOfferWebSearchNotePayload(TypedDict):

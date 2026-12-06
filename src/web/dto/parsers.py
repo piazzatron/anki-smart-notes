@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, cast
 from anki.cards import CardId
 from anki.decks import DeckId
 
+from ...config import config
 from ...models.smart_fields import (
     ChatGenerationSettings,
     ChatSmartFieldSettings,
@@ -82,7 +83,6 @@ from .models import (
     TutorHistoryPayload,
     TutorHistoryRequest,
     TutorInstructionsDto,
-    TutorOfferSmartFieldTipPayload,
     TutorOfferWebSearchNotePayload,
     TutorPromptsPayload,
     TutorRegenerateFieldsPayload,
@@ -185,6 +185,8 @@ def parse_generation_defaults(payload: dict[str, Any]) -> GenerationDefaults:
 
 def parse_settings(payload: dict[str, Any]) -> Settings:
     raw = cast(SettingsDto, payload)
+    # Web builds that don't send it keep what's set.
+    dismissed_tip = raw.get("didDismissTutorSmartFieldTip")
     return Settings(
         generate_at_review=raw["generateAtReview"],
         generate_on_add=raw["generateOnAdd"],
@@ -197,7 +199,11 @@ def parse_settings(payload: dict[str, Any]) -> Settings:
         did_dismiss_discord_prompt=raw["didDismissDiscordPrompt"],
         did_see_free_plan_welcome=raw["didSeeFreePlanWelcome"],
         did_see_generated_prompt_tip=raw["didSeeGeneratedPromptTip"],
-        did_see_tutor_smart_field_tip=raw["didSeeTutorSmartFieldTip"],
+        did_dismiss_tutor_smart_field_tip=(
+            config.did_dismiss_tutor_smart_field_tip
+            if dismissed_tip is None
+            else dismissed_tip
+        ),
         did_see_tutor_web_search_note=raw["didSeeTutorWebSearchNote"],
         prefers_writing_prompts=raw["prefersWritingPrompts"],
     )
@@ -427,12 +433,6 @@ def parse_tutor_add_note(payload: dict[str, Any]) -> TutorAddNoteRequest:
 
 def parse_tutor_append(payload: dict[str, Any]) -> TutorAppendPayload:
     return cast(TutorAppendPayload, payload)
-
-
-def parse_tutor_offer_smart_field_tip(
-    payload: dict[str, Any],
-) -> TutorOfferSmartFieldTipPayload:
-    return cast(TutorOfferSmartFieldTipPayload, payload)
 
 
 def parse_tutor_offer_web_search_note(

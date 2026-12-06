@@ -578,33 +578,6 @@ def test_appended_messages_get_their_encounters_metadata(
     ) == (None, None, None, None)
 
 
-@pytest.fixture
-def tip_config(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from src.services import settings_service
-
-    config = SimpleNamespace(did_see_tutor_smart_field_tip=False)
-    monkeypatch.setattr(target_module, "config", config)
-    monkeypatch.setattr(settings_service, "config", config)
-    return config
-
-
-def test_the_smart_field_tip_is_offered_once(
-    monkeypatch: pytest.MonkeyPatch, tip_config: SimpleNamespace
-) -> None:
-    journal = TutorJournal()
-    monkeypatch.setattr(target_module, "tutor_journal", journal)
-    service = TutorTargetService()
-
-    service.offer_smart_field_tip("encounter", "image")
-    service.offer_smart_field_tip("encounter", "audio")
-
-    records = journal.history(limit=10, cursor=None)["records"]
-    assert [record["message"] for record in records] == [
-        {"type": "smart_field_tip", "kind": "image"}
-    ]
-    assert tip_config.did_see_tutor_smart_field_tip is True
-
-
 def test_the_web_search_note_goes_on_the_first_search_card_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -625,32 +598,6 @@ def test_the_web_search_note_goes_on_the_first_search_card_only(
         {"type": "web_search_note", "callId": "call_1"}
     ]
     assert config.did_see_tutor_web_search_note is True
-
-
-def test_the_smart_field_tip_is_not_offered_to_someone_with_smart_fields(
-    monkeypatch: pytest.MonkeyPatch, tip_config: SimpleNamespace
-) -> None:
-    journal = TutorJournal()
-    monkeypatch.setattr(target_module, "tutor_journal", journal)
-    smart_field_service.create_smart_field(
-        SmartFieldCreate(
-            note_type_id=NOTE_TYPE_ID,
-            deck_id=GLOBAL_DECK_ID,
-            target_field_name="Back",
-            enabled=True,
-            settings=ChatSmartFieldSettings(
-                prompt_text="{{Front}}",
-                provider="openai",
-                model="gpt-6-luna",
-                web_search_enabled=False,
-            ),
-        )
-    )
-
-    TutorTargetService().offer_smart_field_tip("encounter", "text")
-
-    assert journal.history(limit=10, cursor=None)["records"] == []
-    assert tip_config.did_see_tutor_smart_field_tip is False
 
 
 def test_editing_mid_review_keeps_the_tutor_on_the_reviewed_card(

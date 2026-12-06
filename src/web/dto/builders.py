@@ -196,7 +196,7 @@ def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
         didDismissDiscordPrompt=config.did_dismiss_discord_prompt,
         didSeeFreePlanWelcome=config.did_see_free_plan_welcome,
         didSeeGeneratedPromptTip=config.did_see_generated_prompt_tip,
-        didSeeTutorSmartFieldTip=config.did_see_tutor_smart_field_tip,
+        didDismissTutorSmartFieldTip=config.did_dismiss_tutor_smart_field_tip,
         didSeeTutorWebSearchNote=config.did_see_tutor_web_search_note,
         prefersWritingPrompts=config.prefers_writing_prompts,
         tutorDocked=config.tutor_docked,

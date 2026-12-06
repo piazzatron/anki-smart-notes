@@ -26,7 +26,7 @@
   "did_dismiss_discord_prompt": false,
   "did_see_free_plan_welcome": false,
   "did_see_generated_prompt_tip": false,
-  "did_see_tutor_smart_field_tip": false,
+  "did_dismiss_tutor_smart_field_tip": false,
   "did_see_tutor_web_search_note": false,
   "prefers_writing_prompts": null
 }
