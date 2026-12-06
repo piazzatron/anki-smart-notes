@@ -663,6 +663,17 @@ def set_web_window(payload: dict[str, Any]) -> dict[str, Any]:
     return {"served": web_loader.served_in_dev}
 
 
+def window_load(payload: dict[str, Any]) -> dict[str, Any]:
+    """Whether the newest Smart Notes window opened its event stream, and the
+    /app requests it made before then."""
+    from .local_server import ensure_local_server_started
+
+    load = ensure_local_server_started().window_load
+    if load is None:
+        raise ValueError("No Smart Notes window has opened")
+    return {"connected": load.connected, "appRequests": load.app_requests}
+
+
 def reset_web(payload: dict[str, Any]) -> dict[str, Any]:
     """Forgets every downloaded web build, as on a fresh install."""
     from .web_loader import web_loader
@@ -710,6 +721,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "dev.web.select": select_web,
     "dev.web.reset": reset_web,
     "dev.web.window": set_web_window,
+    "dev.web.windowLoad": window_load,
 }
 
 DEV_COMMAND_HANDLERS = {name: _own_event(h) for name, h in _HANDLERS.items()}

@@ -252,12 +252,13 @@ class LocalServer:
         self._bound = threading.Event()
         # The port actually bound, or None when every port was taken.
         self.port: Optional[int] = None
-        self._window_load: Optional[WindowLoad] = None
+        # The newest main window's load, for its never-loaded report.
+        self.window_load: Optional[WindowLoad] = None
 
     def watch_window_load(self) -> WindowLoad:
         """Start recording a newly opened window's page load."""
-        self._window_load = WindowLoad()
-        return self._window_load
+        self.window_load = WindowLoad()
+        return self.window_load
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -421,7 +422,7 @@ class LocalServer:
         # A response signal, not a middleware: static files settle their
         # status (404, 304) only as they're sent. Only the path: the index
         # URL's query carries the session token.
-        load = self._window_load
+        load = self.window_load
         if load and not load.connected and request.path.startswith("/app"):
             load.app_requests.append(f"{request.path} {response.status}")
 
@@ -559,8 +560,8 @@ class LocalServer:
             }
         )
         await response.prepare(request)
-        if self._window_load:
-            self._window_load.connected = True
+        if self.window_load:
+            self.window_load.connected = True
         web_loader.loading_finished("loaded")
 
         queue: asyncio.Queue[WebEvent] = asyncio.Queue()

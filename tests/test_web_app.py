@@ -217,7 +217,9 @@ def test_window_that_never_connects_is_reported_once_while_open(
     )
 
     web_app.open_web_app()
-    _, check = qtimer.singleShot.call_args.args
+    # The timer is the window's child, so it goes when the window is deleted.
+    qtimer.assert_called_once_with(dialog)
+    (check,) = qtimer.return_value.timeout.connect.call_args.args
     check()
 
     assert len(errors) == (1 if reported else 0)

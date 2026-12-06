@@ -81,10 +81,11 @@ def open_web_app(
         request=request,
     )
     if dialog is not None:
-        QTimer.singleShot(
-            WINDOW_LOAD_TIMEOUT_MS,
-            lambda: _report_if_never_loaded(dialog, window_load),
-        )
+        # The window's child, so it goes when a closed window is deleted.
+        timer = QTimer(dialog)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: _report_if_never_loaded(dialog, window_load))
+        timer.start(WINDOW_LOAD_TIMEOUT_MS)
 
 
 @with_sentry

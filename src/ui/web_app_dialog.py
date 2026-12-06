@@ -22,6 +22,7 @@ from typing import Optional
 from aqt.qt import (
     QColor,
     QDialog,
+    Qt,
     QUrl,
     QVBoxLayout,
     QWebEnginePage,
@@ -54,6 +55,10 @@ class WebAppDialog(QDialog):
         size: tuple[int, int] = (PREFERRED_DIALOG_WIDTH, PREFERRED_DIALOG_HEIGHT),
     ) -> None:
         super().__init__(parent)
+        # A closed dialog is otherwise only hidden, and its page keeps its event
+        # stream open. Chromium allows 6 connections to the local server, so a
+        # few reopens leave none for commands or a new window's page.
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Smart Notes")
         self.setStyleSheet(f"QDialog {{ background: {CANVAS_COLOR}; }}")
         screen = self.screen()
