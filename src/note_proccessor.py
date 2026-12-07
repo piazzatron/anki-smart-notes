@@ -104,16 +104,20 @@ class BatchResult:
     cancelled: bool
 
 
-def _save_generated_field(note: Note) -> None:
-    """Saves a generated field as its own undo step. Anki folds an update of a note into
-    the undo step before it when that was an update of the same note, so each save goes
-    under a named step of its own."""
+def _save_generated_field(note: Note, field: str) -> None:
+    """Saves a generated field as its own undo step, into the note as the collection
+    holds it now: the user, a sync or another add-on may have edited its other fields
+    while the field generated. Anki folds an update of a note into the undo step before
+    it when that was an update of the same note, so each save goes under a named step
+    of its own."""
     if not mw or not mw.col:
         return
+    saved = mw.col.get_note(note.id)
+    saved[field] = note[field]
     undo_entry = mw.col.add_custom_undo_entry(
         native_action_text("generate_smart_field")
     )
-    mw.col.update_note(note)
+    mw.col.update_note(saved)
     mw.col.merge_undo_entries(undo_entry)
 
 
@@ -131,7 +135,7 @@ class NoteProcessor:
         on_success: Optional[Callable[[BatchResult], None]],
         overwrite_fields: bool = False,
     ) -> None:
-        """Processes notes in the background with a progress bar, batching into a single undo op"""
+        """Processes notes in the background with a progress bar. process_note saves each generated field as it arrives."""
 
         if not mw or not mw.col:
             return
@@ -169,7 +173,6 @@ class NoteProcessor:
             track_outcomes()
             if not mw or not mw.col:
                 return
-            mw.col.update_notes(updated)
             refresh_account_if_trial_ended(open_screen=True)
             if on_success:
                 on_success(
@@ -205,13 +208,9 @@ class NoteProcessor:
             immediate=True,
         )
 
-        def on_update(
-            updated: list[Note], processed_count: int, finished: bool
-        ) -> None:
-            if not mw or not mw.col:
+        def on_update(processed_count: int, finished: bool) -> None:
+            if not mw:
                 return
-
-            mw.col.update_notes(updated)
 
             if finished:
                 logger.info("Finished processing all notes")
@@ -266,12 +265,9 @@ class NoteProcessor:
                 is_finished = not to_process_ids or out_of_credits
 
                 run_on_main(
-                    lambda updated=updated,
-                    is_finished=is_finished,
+                    lambda is_finished=is_finished,
                     processed_count=processed_count: on_update(
-                        updated,
-                        processed_count,
-                        is_finished,
+                        processed_count, is_finished
                     )
                 )
 
@@ -549,7 +545,11 @@ class NoteProcessor:
                             out_node.input_updated = True
 
                     if note.id and node.did_update:
-                        run_on_main(lambda note=note: _save_generated_field(note))
+                        run_on_main(
+                            lambda note=note, field=node.field_upper: (
+                                _save_generated_field(note, field)
+                            )
+                        )
                         did_update = True
                     if node.did_update:
                         generated.append(node.field_upper)

@@ -150,9 +150,12 @@ class FieldMenu:
             original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
             note[self.field_upper] = res
 
-            # Persist only if already in collection
+            # Persist only if already in collection, into the note as it's saved
+            # now: its other fields may have changed while the prompt ran.
             if note.id:
-                mw.col.update_note(note)  # type: ignore
+                saved = mw.col.get_note(note.id)  # type: ignore
+                saved[self.field_upper] = res
+                mw.col.update_note(saved)  # type: ignore
 
             # Shows it in either editor, and redraws the Browser's preview.
             show_generated_note(self.editor, note, original_fields)

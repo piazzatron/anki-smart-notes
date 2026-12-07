@@ -857,47 +857,97 @@ async def test_process_cards_with_progress_does_not_show_user_displayable_error(
     assert shown_messages == []
 
 
+class SavingCollection:
+    """A collection that keeps each note's fields as last saved, so a save of a
+    note loaded before another edit can be told apart from a save that keeps it."""
+
+    def __init__(self, notes: dict[int, dict[str, str]], cards=None) -> None:
+        self.saved = notes
+        self.db = FakeAnkiDb(cards=cards)
+
+    def get_note(self, note_id):
+        return MockNote(dict(self.saved[note_id]), note_id=note_id)
+
+    def update_note(self, note):
+        self.saved[note.id] = dict(note._data)
+
+    def update_notes(self, notes):
+        for note in notes:
+            self.update_note(note)
+
+    def add_custom_undo_entry(self, name):
+        return 1
+
+    def merge_undo_entries(self, target):
+        pass
+
+
 @pytest.mark.asyncio
-async def test_process_note_updates_collection_on_main_thread(monkeypatch):
-    import src.note_proccessor
-
-    class MockCollection:
-        def add_custom_undo_entry(self, name):
-            return 1
-
-        def merge_undo_entries(self, target):
-            pass
-
-        def __init__(self):
-            self.updated_notes = []
-
-        def update_note(self, note):
-            self.updated_notes.append(note)
-
-    class MockProgress:
-        def want_cancel(self):
-            return False
+async def test_generation_keeps_edits_made_to_other_fields_meanwhile(monkeypatch):
+    col = SavingCollection({1: {"f1": "1", "f2": "", "f3": "old"}})
 
     class MockMw:
-        def __init__(self):
-            self.col = MockCollection()
-            self.progress = MockProgress()
+        progress = MockProgress()
 
-    n = MockNote({"f1": "1", "f2": ""}, note_type=NOTE_TYPE_NAME)
-    p = setup_data(  # type: ignore
+    MockMw.col = col  # type: ignore[attr-defined]
+    n = col.get_note(1)
+    processor = setup_data(  # type: ignore
         monkeypatch=monkeypatch,
         note=n,
         prompts_map={"f2": "{{f1}}"},
         options={},
         allow_empty_fields=False,
     )
-    mw = MockMw()
-    monkeypatch.setattr(src.note_proccessor, "mw", mw)
-    monkeypatch.setattr(src.note_proccessor, "run_on_main", lambda work: work())
+    main_thread_work = []
+    monkeypatch.setattr(src.note_proccessor, "mw", MockMw())
+    monkeypatch.setattr(src.note_proccessor, "run_on_main", main_thread_work.append)
 
-    await p.process_note(n, deck_id=1, surface="editor_edit")
+    # Review-time generation loads the note, then the user edits another field
+    # before the generated one comes back and saves.
+    await processor.process_note(n, deck_id=1, surface="review_time")
+    col.saved[1]["f3"] = "edited"
+    for work in main_thread_work:
+        work()
 
-    assert mw.col.updated_notes == [n]
+    assert col.saved[1] == {"f1": "1", "f2": p("1"), "f3": "edited"}
+
+
+@pytest.mark.asyncio
+async def test_browser_batch_keeps_edits_made_to_other_fields_meanwhile(monkeypatch):
+    col = SavingCollection({1: {"f1": "1", "f2": "", "f3": "old"}}, cards=[(1, 1, 1)])
+
+    class MockMw:
+        progress = MockProgress()
+
+    MockMw.col = col  # type: ignore[attr-defined]
+    processor = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=col.get_note(1),
+        prompts_map={"f2": "{{f1}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+    main_thread_work = []
+    monkeypatch.setattr(src.note_proccessor, "mw", MockMw())
+    monkeypatch.setattr(src.utils.notes_utils, "mw", MockMw())
+    monkeypatch.setattr(processor, "_assert_valid_app_mode", lambda: True)
+    monkeypatch.setattr(src.note_proccessor, "bump_usage_counter", lambda: None)
+    monkeypatch.setattr(src.note_proccessor, "is_capacity_remaining", lambda: True)
+    monkeypatch.setattr(
+        src.note_proccessor, "ensure_paid_feature_available", lambda *_: True
+    )
+    monkeypatch.setattr(src.note_proccessor, "run_on_main", main_thread_work.append)
+    run_background_ops_as_tasks(monkeypatch, src.note_proccessor)
+
+    # The batch loads the note, then a sync changes another field before the
+    # batch's saves run on the main thread.
+    processor.process_cards_with_progress([1], on_success=None)
+    await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+    col.saved[1]["f3"] = "edited"
+    for work in main_thread_work:
+        work()
+
+    assert col.saved[1] == {"f1": "1", "f2": p("1"), "f3": "edited"}
 
 
 """
@@ -999,6 +1049,9 @@ async def test_cancelled_batch_does_not_stop_background_generation(monkeypatch):
             pass
 
         db = FakeAnkiDb(cards=[(1, 1, 1)])
+
+        def get_note(self, note_id):
+            return n
 
         def update_note(self, note):
             pass
@@ -1103,6 +1156,9 @@ async def test_editor_generation_saves_fields_despite_editor_reloads(
 
         def merge_undo_entries(self, target):
             pass
+
+        def get_note(self, note_id):
+            return SavedNote(dict(saved))
 
         def update_note(self, note):
             saved.update(note._data)
