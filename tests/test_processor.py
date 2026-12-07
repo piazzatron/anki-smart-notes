@@ -237,6 +237,40 @@ async def test_chat_preview_can_skip_web_search_image_embedding(monkeypatch):
     embed_images.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_chat_response_drops_trailing_newline_instead_of_adding_br(monkeypatch):
+    import src.field_resolver
+    import src.prompt_helpers
+    from src.field_resolver import FieldResolver
+
+    chat = MockChatClient()
+    chat.async_get_chat_response = AsyncMock(return_value="El gato duerme.\n")
+    resolver = FieldResolver(
+        openai_provider=MockOpenAIClient(),
+        chat_provider=chat,
+        tts_provider=chat,
+        image_provider=chat,
+    )  # type: ignore
+    monkeypatch.setattr(src.prompt_helpers, "config", MockConfig())
+    monkeypatch.setattr(src.field_resolver, "is_capacity_remaining", lambda: True)
+
+    response = await resolver.get_chat_response(
+        note=MockNote({"Front": "gato"}),
+        deck_id=DECK_ID,
+        prompt="Use {{Front}}",
+        model="auto",
+        provider="auto",
+        field_lower="sentence",
+        should_convert_to_html=True,
+        strip_html=True,
+        should_embed_images=False,
+        web_search=False,
+        surface="prompt_test",
+    )
+
+    assert response == "El gato duerme."
+
+
 """
 test_processor_1 Parameters:
     name: str - Test case name for identification
@@ -318,7 +352,7 @@ Example: ("basic", {"f1": "1", "f2": ""}, {"f2": "{{f1}}"}, {"f2": "p_1"}, {})
             "allow empty 3",
             {"f1": "1", "f2": "", "f3": ""},
             {"f3": "{{f1}} {{f2}}"},
-            {"f3": p("1 ")},
+            {"f3": p("1")},
             {
                 "allow_empty": True,
             },
@@ -362,7 +396,7 @@ Example: ("basic", {"f1": "1", "f2": ""}, {"f2": "{{f1}}"}, {"f2": "p_1"}, {})
             "chained, allowing empty",
             {"f1": "1", "f2": "", "f3": "", "f4": "", "f5": ""},
             {"f2": "{{f1}}", "f3": "{{f2}} {{f5}}", "f5": "{{f4}}"},
-            {"f2": p("1"), "f3": p(p("1") + " "), "f4": "", "f5": ""},
+            {"f2": p("1"), "f3": p(p("1")), "f4": "", "f5": ""},
             {
                 "allow_empty": True,
             },

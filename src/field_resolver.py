@@ -285,7 +285,8 @@ class FieldResolver:
             )
 
         if resp and should_convert_to_html:
-            resp = convert_markdown_to_html(resp)
+            # A reply ending in a newline would otherwise end the field with a <br>.
+            resp = convert_markdown_to_html(resp.strip())
 
         return resp
 
