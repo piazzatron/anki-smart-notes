@@ -23,6 +23,8 @@ from typing import Any, Optional
 
 from aqt import addons, mw
 
+from . import addon_files
+from .logger import logger
 from .utils import USES_BEFORE_RATE_DIALOG
 
 # Anki rewrites the whole config file on each write, and a read that lands mid-write
@@ -93,6 +95,12 @@ class Config:
     def __setattr__(self, name: str, value: object) -> None:
         if not mw:
             raise Exception("Error: mw not found")
+
+        # Anki is replacing or deleting the add-on's folder, config included.
+        # The add-on restarts with Anki, so the write has nothing to land in.
+        if addon_files.changing:
+            logger.info(f"Skipping config write of {name}: add-on files are changing")
+            return
 
         if threading.current_thread() is not threading.main_thread():
             mw.taskman.run_on_main(lambda: setattr(self, name, value))

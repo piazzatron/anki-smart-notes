@@ -48,3 +48,20 @@ def test_bump_usage_counter_shows_rate_dialog_for_paid_user(
 
     assert test_config.did_show_rate_dialog is True
     dialog.exec.assert_called_once_with()
+
+
+def test_config_writes_stand_down_once_the_addon_files_start_changing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.config
+    from src import addon_files
+
+    # Anki has deleted the add-on's folder, so it finds no config to update.
+    addon_manager = MagicMock()
+    addon_manager.getConfig.return_value = None
+    monkeypatch.setattr(src.config, "mw", SimpleNamespace(addonManager=addon_manager))
+    monkeypatch.setattr(addon_files, "changing", True)
+
+    src.config.Config().auth_token = "token"
+
+    addon_manager.writeConfig.assert_not_called()
