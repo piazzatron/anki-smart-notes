@@ -83,6 +83,8 @@ A growing catalog of 1,000+ voices in 80+ languages. Smart Notes is intended as 
 
 If you find a bug, email <a href="mailto:support@smart-notes.xyz">support@smart-notes.xyz</a> or reach me on <a href="https://discord.gg/kxGaWpkTGr">Discord</a>.
 
+**Privacy:** see the <a href="https://smart-notes.xyz/privacy">privacy policy</a>.
+
 ### Changelog
 
 Every release is listed in the <a href="https://github.com/piazzatron/anki-smart-notes/blob/main/changelog.md">changelog</a>.

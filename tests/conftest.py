@@ -42,6 +42,9 @@ def install_id(monkeypatch: pytest.MonkeyPatch) -> None:
 
     for module in (src.api_client, src.local_server):
         monkeypatch.setattr(module, "get_install_id", lambda: "test-install-id")
+    monkeypatch.setattr(
+        src.api_client, "get_machine_id_hash", lambda: "test-machine-id-hash"
+    )
 
 
 @pytest.fixture(scope="session")

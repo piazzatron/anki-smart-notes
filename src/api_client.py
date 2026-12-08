@@ -30,6 +30,7 @@ from aqt.qt import QTimeZone
 from .config import config, get_install_id
 from .constants import get_server_url
 from .logger import logger
+from .machine_id import get_machine_id_hash
 from .utils import get_version
 from .web_loader import web_loader
 
@@ -143,6 +144,9 @@ class APIClient:
             headers["x-sn-session-id"] = str(self.amplitude_session_id)
         if jwt:
             headers["Authorization"] = f"Bearer {jwt}"
+        machine_id_hash = get_machine_id_hash()
+        if machine_id_hash:
+            headers["x-sn-machine-id"] = machine_id_hash
 
         if note_id is not None:
             headers["Note-ID"] = note_id

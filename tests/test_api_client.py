@@ -106,6 +106,7 @@ async def test_api_requests_include_plugin_version(
     assert fake_session.calls[0]["endpoint"] == "https://server.test/api/events"
     assert fake_session.calls[0]["headers"] == {
         **({"Authorization": "Bearer test-token"} if auth_token else {}),
+        "x-sn-machine-id": "test-machine-id-hash",
         "Content-Type": "application/json",
         "x-sn-install-id": "test-install-id",
         "x-sn-plugin-version": "1.2.3",
