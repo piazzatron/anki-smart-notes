@@ -20,6 +20,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast
@@ -28,11 +29,14 @@ from anki.cards import CardId
 from anki.collection import OpChangesWithId, SearchNode
 from anki.decks import DeckId
 from anki.errors import NotFoundError
+from anki.models import NotetypeId
 from anki.notes import NoteFieldsCheckResult, NoteId
+from anki.stdmodels import get_stock_notetypes
 from aqt import mw
 from aqt.editor import EditorMode
 from aqt.operations.deck import add_deck
 from aqt.operations.note import add_note, update_note
+from aqt.operations.notetype import add_notetype_legacy, update_notetype_legacy
 from aqt.operations.scheduling import suspend_cards, unsuspend_cards
 from aqt.qt import QApplication, sip
 
@@ -72,11 +76,15 @@ from ..web.dto.models import (
 from . import settings_service
 from .smart_field_service import smart_field_service
 from .tutor_journal import tutor_journal
+from .tutor_settings_service import tutor_settings_service
 
 if TYPE_CHECKING:
     from anki.cards import Card
+    from anki.collection import Collection
+    from anki.models import FieldDict, NotetypeDict
     from anki.notes import Note
     from aqt.editor import Editor
+    from aqt.main import AnkiQt
     from aqt.qt import QWidget
 
     from ..note_proccessor import NoteProcessor
@@ -614,6 +622,227 @@ class TutorTargetService:
         self._run_on_main(loop, result, start)
         return await result
 
+    async def create_note_type(
+        self, name: str, based_on: str, fields: list[str]
+    ) -> dict[str, Any]:
+        """Creates a note type from one of Anki's stock ones, as a change Anki
+        can undo. The first two of `fields` take the place of the stock type's
+        first two (Front and Back, or Cloze's Text and Back Extra), so its card
+        types show them; the rest are added after its own fields, on no card yet.
+        A new note type has no notes, so this never needs a full sync."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                col = _collection()
+                wanted = name.strip()
+                existing = next(
+                    (
+                        item.name
+                        for item in col.models.all_names_and_ids()
+                        if item.name.casefold() == wanted.casefold()
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    raise ValueError(f"Note type {existing} already exists")
+                if based_on not in STOCK_NOTE_TYPES:
+                    raise ValueError(
+                        f"basedOn must be one of: {', '.join(STOCK_NOTE_TYPES)}"
+                    )
+                if len(fields) < 2:
+                    raise ValueError("A note type needs at least two fields")
+                _require_new_field_names(fields)
+
+                # Stock note types come in a fixed order; their names are in
+                # the user's language.
+                stock = get_stock_notetypes(col)[STOCK_NOTE_TYPES.index(based_on)]
+                note_type = stock[1](col)
+                note_type["name"] = wanted
+                renames = {
+                    field["name"]: new_name
+                    for field, new_name in zip(note_type["flds"][:2], fields[:2])
+                }
+                templates_renamed(note_type, renames)
+                for field in note_type["flds"][:2]:
+                    field["name"] = renames[field["name"]]
+                for new_name in fields[2:]:
+                    col.models.add_field(note_type, col.models.new_field(new_name))
+
+                def succeeded(changes: OpChangesWithId) -> None:
+                    _finish(
+                        loop,
+                        result,
+                        _note_type_summary(col, NotetypeId(changes.id)),
+                    )
+
+                add_notetype_legacy(parent=_main_window(), notetype=note_type).success(
+                    succeeded
+                ).failure(lambda error: _fail(loop, result, error)).run_in_background()
+                _reactivate_after_progress(QApplication.activeWindow())
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
+    async def add_field(self, note_type: str, name: str) -> dict[str, Any]:
+        """Adds a field at the end of a note type, on no card yet, as a change
+        Anki can undo. It can need a full sync: unless one is already due,
+        Anki's own dialog asks the user first, and a No changes nothing."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                col = _collection()
+                model = _note_type_named(col, note_type)
+                _require_new_field_names([name], model)
+                # Anki marks the full sync without asking, so the asking is
+                # ours. Like Anki's Fields window, it asks whenever one isn't
+                # already due: when a field change needs one varies by version.
+                if (
+                    not col.schema_changed()
+                    and not _main_window().confirm_schema_modification()
+                ):
+                    raise ValueError(
+                        "The user said no to Anki's full sync, so the field wasn't added"
+                    )
+                col.models.add_field(model, col.models.new_field(name.strip()))
+                self._update_note_type(
+                    loop,
+                    result,
+                    model,
+                    lambda: {
+                        **_note_type_summary(col, model["id"]),
+                        "fullSyncDue": bool(col.schema_changed()),
+                    },
+                )
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
+    async def rename_field(
+        self, note_type: str, old_name: str, new_name: str
+    ) -> dict[str, Any]:
+        """Renames a field, as a change Anki can undo. Anki renames it in the
+        card templates; Smart Notes renames it in the Smart Fields (targets,
+        prompts, voices' source fields) and the Tutor's Sent Fields, which
+        Anki's undo doesn't reach. No full sync."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                col = _collection()
+                model = _note_type_named(col, note_type)
+                field = _field_named(model, old_name)
+                wanted = new_name.strip()
+                # A change of case only is still a rename.
+                if wanted.casefold() != field["name"].casefold():
+                    _require_new_field_names([wanted], model)
+                previous = field["name"]
+                col.models.rename_field(model, field, wanted)
+
+                def renamed() -> dict[str, Any]:
+                    # Sent Fields first: a field left out stays left out even if
+                    # the Smart Field update fails.
+                    tutor_settings_service.rename_excluded_field(
+                        int(model["id"]), previous, wanted
+                    )
+                    smart_fields = smart_field_service.rename_field(
+                        int(model["id"]), previous, wanted
+                    )
+                    return {
+                        **_note_type_summary(col, model["id"]),
+                        "renamed": {"from": previous, "to": wanted},
+                        "smartFieldsUpdated": smart_fields,
+                    }
+
+                self._update_note_type(loop, result, model, renamed)
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
+    async def edit_card_template(
+        self,
+        note_type: str,
+        card_type: str,
+        side: Literal["front", "back"],
+        old_text: str,
+        new_text: str,
+    ) -> dict[str, Any]:
+        """Replaces one span of a card type's front or back template, or appends
+        to it, by edit_field's rule, as a change Anki can undo. Anki refuses a
+        template it can't render (an unknown field, a front with no field).
+        Template text syncs normally."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                col = _collection()
+                model = _note_type_named(col, note_type)
+                template = next(
+                    (
+                        item
+                        for item in model["tmpls"]
+                        if item["name"].casefold() == card_type.strip().casefold()
+                    ),
+                    None,
+                )
+                if template is None:
+                    names = ", ".join(item["name"] for item in model["tmpls"])
+                    raise ValueError(
+                        f"{model['name']} has no card type {card_type}. Its card types: {names}"
+                    )
+                key = "qfmt" if side == "front" else "afmt"
+                previous = template[key]
+                template[key] = edited_field(previous, old_text, new_text, "template")
+                self._update_note_type(
+                    loop,
+                    result,
+                    model,
+                    lambda: {
+                        "noteType": model["name"],
+                        "cardType": template["name"],
+                        "side": side,
+                        "value": template[key],
+                        "previousValue": previous,
+                    },
+                )
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
+    @staticmethod
+    def _update_note_type(
+        loop: asyncio.AbstractEventLoop,
+        result: asyncio.Future[dict[str, Any]],
+        note_type: NotetypeDict,
+        value: Callable[[], dict[str, Any]],
+    ) -> None:
+        """Saves a changed note type through Anki's undoable operation, then
+        finishes `result` with `value()`."""
+
+        def succeeded(_changes: object) -> None:
+            try:
+                _finish(loop, result, value())
+            except Exception as error:
+                _fail(loop, result, error)
+
+        update_notetype_legacy(parent=_main_window(), notetype=note_type).success(
+            succeeded
+        ).failure(lambda error: _fail(loop, result, error)).run_in_background()
+        _reactivate_after_progress(QApplication.activeWindow())
+
     async def regenerate_fields(
         self, request: TutorRegenerateFieldsRequest
     ) -> dict[str, Any]:
@@ -1120,25 +1349,120 @@ def _deck_name(deck_id: int | None) -> str | None:
     return mw.col.decks.name_if_exists(DeckId(deck_id))
 
 
-def edited_field(current: str, old_text: str, new_text: str) -> str:
-    """The field's HTML with `old_text`, which must occur in it exactly once,
-    replaced by `new_text`. An empty `old_text` appends `new_text` on a line of
-    its own. The error for a missing or repeated `old_text` carries the field's
-    HTML, so the model can retry without reading it again."""
+def edited_field(
+    current: str, old_text: str, new_text: str, what: str = "field"
+) -> str:
+    """The field's (or template's) HTML with `old_text`, which must occur in it
+    exactly once, replaced by `new_text`. An empty `old_text` appends `new_text`
+    on a line of its own. The error for a missing or repeated `old_text` carries
+    the current HTML, so the model can retry without reading it again."""
     if not old_text:
         return f"{current}<br>{new_text}" if current else new_text
 
     matches = current.count(old_text)
     if matches != 1:
         problem = (
-            "oldText isn't in the field"
+            f"oldText isn't in the {what}"
             if matches == 0
-            else f"oldText occurs {matches} times in the field; include more of the text around it"
+            else f"oldText occurs {matches} times in the {what}; include more of the text around it"
         )
         raise ValueError(
-            f"{problem}, so nothing was changed. The field's current HTML: {current or '(empty)'}"
+            f"{problem}, so nothing was changed. The {what}'s current HTML: {current or '(empty)'}"
         )
     return current.replace(old_text, new_text, 1)
+
+
+# What create_note_type can start from, in the order of Anki's stock note types.
+STOCK_NOTE_TYPES = [
+    "Basic",
+    "Basic (and reversed card)",
+    "Basic (optional reversed card)",
+    "Basic (type in the answer)",
+    "Cloze",
+]
+
+
+def _collection() -> Collection:
+    if not mw or not mw.col:
+        raise RuntimeError("Anki collection is unavailable")
+    return mw.col
+
+
+def _main_window() -> AnkiQt:
+    assert mw
+    return mw
+
+
+def _note_type_named(col: Collection, name: str) -> NotetypeDict:
+    """The note type with this name, ignoring case."""
+    wanted = name.strip().casefold()
+    for item in col.models.all_names_and_ids():
+        if item.name.casefold() == wanted:
+            note_type = col.models.get(NotetypeId(item.id))
+            assert note_type
+            return note_type
+    names = ", ".join(item.name for item in col.models.all_names_and_ids())
+    raise ValueError(f"No note type named {name}. Note types: {names}")
+
+
+def _field_named(note_type: NotetypeDict, name: str) -> FieldDict:
+    wanted = name.strip().casefold()
+    for field in note_type["flds"]:
+        if field["name"].casefold() == wanted:
+            return field
+    names = ", ".join(field["name"] for field in note_type["flds"])
+    raise ValueError(f"{note_type['name']} has no field {name}. Its fields: {names}")
+
+
+def _require_new_field_names(
+    names: list[str], note_type: NotetypeDict | None = None
+) -> None:
+    """Refuses names that are empty, repeat each other or, ignoring case as
+    Anki does, are already the note type's."""
+    taken = {f["name"].casefold() for f in note_type["flds"]} if note_type else set()
+    for name in names:
+        wanted = name.strip()
+        if not wanted:
+            raise ValueError("A field name can't be empty")
+        if wanted.casefold() in taken:
+            raise ValueError(f"There's already a field named {wanted}")
+        taken.add(wanted.casefold())
+
+
+def _field_reference(*names: str) -> re.Pattern[str]:
+    """A template's references to these fields: {{Name}}, {{#Name}}, {{/Name}},
+    {{^Name}} and filtered ones like {{text:Name}} or {{type:cloze:Name}}."""
+    alternatives = "|".join(re.escape(name) for name in names)
+    return re.compile(r"\{\{([#/^]?)((?:[^{}:]+:)*)(" + alternatives + r")\}\}")
+
+
+def templates_renamed(note_type: NotetypeDict, renames: dict[str, str]) -> None:
+    """Points a not yet saved note type's templates at its fields' new names, as
+    Anki itself does when a saved one's fields are renamed. One pass, so names
+    that trade places don't overwrite each other."""
+    pattern = _field_reference(*renames)
+    for template in note_type["tmpls"]:
+        for key in ("qfmt", "afmt"):
+            template[key] = pattern.sub(
+                lambda match: f"{{{{{match[1]}{match[2]}{renames[match[3]]}}}}}",
+                template[key],
+            )
+
+
+def _note_type_summary(col: Collection, note_type_id: int) -> dict[str, Any]:
+    """A note type's name and fields, with the ones no card template shows."""
+    note_type = col.models.get(NotetypeId(note_type_id))
+    assert note_type
+    templates = " ".join(t["qfmt"] + t["afmt"] for t in note_type["tmpls"])
+    fields = [field["name"] for field in note_type["flds"]]
+    return {
+        "noteType": note_type["name"],
+        "fields": fields,
+        "cardTypes": [template["name"] for template in note_type["tmpls"]],
+        "notOnAnyCard": [
+            name for name in fields if not _field_reference(name).search(templates)
+        ],
+    }
 
 
 def _require_field(note: Note, field_name: str) -> None:

@@ -125,6 +125,20 @@ class TutorSettingsService:
         return excluded
 
     @republish_state
+    def rename_excluded_field(
+        self, note_type_id: int, old_name: str, new_name: str
+    ) -> None:
+        """Keeps a renamed field left out of the tutor's card context."""
+        with open_database() as conn:
+            conn.execute(
+                """
+                UPDATE tutor_excluded_fields SET field_name = ?
+                WHERE profile_name = ? AND note_type_id = ? AND field_name = ?
+                """,
+                (new_name, self._get_profile_name(), note_type_id, old_name),
+            )
+
+    @republish_state
     def save_excluded_fields(self, note_type_id: int, field_names: list[str]) -> None:
         """Replaces the fields left out for one note type."""
         profile_name = self._get_profile_name()

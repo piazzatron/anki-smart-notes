@@ -26,6 +26,7 @@ targets, dependency cycles, and fields that read audio or image Smart Fields,
 and republishes state after each write.
 """
 
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Callable, Optional, Union, cast
@@ -389,6 +390,60 @@ class SmartFieldService:
             )
             for smart_field in deduped_fields.values():
                 self._insert_smart_field(conn, smart_field, profile_name)
+
+    @republish_state
+    def rename_field(self, note_type_id: int, old_name: str, new_name: str) -> int:
+        """Follows a field of a note type to its new name, in every deck's
+        Smart Fields: the ones that fill it, prompts that reference it and
+        voices that read it. Returns how many Smart Fields changed."""
+        profile_name = self._get_profile_name()
+        reference = re.compile(
+            r"\{\{\s*" + re.escape(old_name) + r"\s*\}\}", re.IGNORECASE
+        )
+        changed: set[str] = set()
+        with open_database() as conn:
+            ids = [
+                row["id"]
+                for row in conn.execute(
+                    "SELECT id FROM smart_fields WHERE profile_name = ? AND note_type_id = ?",
+                    (profile_name, note_type_id),
+                )
+            ]
+            for smart_field_id in ids:
+                if conn.execute(
+                    """
+                    UPDATE smart_fields SET target_field_name = ?
+                    WHERE id = ? AND lower(target_field_name) = lower(?)
+                    """,
+                    (new_name, smart_field_id, old_name),
+                ).rowcount:
+                    changed.add(smart_field_id)
+                if conn.execute(
+                    """
+                    UPDATE tts_smart_field_settings SET source_field_name = ?
+                    WHERE smart_field_id = ? AND lower(source_field_name) = lower(?)
+                    """,
+                    (new_name, smart_field_id, old_name),
+                ).rowcount:
+                    changed.add(smart_field_id)
+                for table in (
+                    "text_smart_field_settings",
+                    "image_smart_field_settings",
+                ):
+                    row = conn.execute(
+                        f"SELECT prompt_text FROM {table} WHERE smart_field_id = ?",
+                        (smart_field_id,),
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    prompt = reference.sub(f"{{{{{new_name}}}}}", row["prompt_text"])
+                    if prompt != row["prompt_text"]:
+                        conn.execute(
+                            f"UPDATE {table} SET prompt_text = ? WHERE smart_field_id = ?",
+                            (prompt, smart_field_id),
+                        )
+                        changed.add(smart_field_id)
+        return len(changed)
 
     @republish_state
     def delete_smart_field(self, smart_field_id: str) -> None:

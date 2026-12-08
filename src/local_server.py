@@ -1084,6 +1084,39 @@ async def _run_tutor_create_deck(payload: dict[str, Any]) -> dict[str, Any]:
     return await tutor_target_service.create_deck(str(payload["name"]))
 
 
+async def _run_tutor_create_note_type(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.create_note_type(
+        str(payload["name"]),
+        str(payload["basedOn"]),
+        [str(field) for field in payload["fields"]],
+    )
+
+
+async def _run_tutor_add_field(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.add_field(
+        str(payload["noteType"]), str(payload["name"])
+    )
+
+
+async def _run_tutor_rename_field(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.rename_field(
+        str(payload["noteType"]), str(payload["oldName"]), str(payload["newName"])
+    )
+
+
+async def _run_tutor_edit_card_template(payload: dict[str, Any]) -> dict[str, Any]:
+    side = payload["side"]
+    if side not in ("front", "back"):
+        raise ValueError("side must be front or back")
+    return await tutor_target_service.edit_card_template(
+        str(payload["noteType"]),
+        str(payload["cardType"]),
+        side,
+        str(payload["oldText"]),
+        str(payload["newText"]),
+    )
+
+
 def _run_tutor_append(payload: dict[str, Any]) -> dto.TutorRecordDto:
     append = dto.parse_tutor_append(payload)
     return tutor_target_service.journal(append["sessionId"], append["message"])
@@ -1251,6 +1284,10 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.addNote": _run_tutor_add_note,
     "tutor.listDecks": _run_tutor_list_decks,
     "tutor.createDeck": _run_tutor_create_deck,
+    "tutor.createNoteType": _run_tutor_create_note_type,
+    "tutor.addField": _run_tutor_add_field,
+    "tutor.renameField": _run_tutor_rename_field,
+    "tutor.editCardTemplate": _run_tutor_edit_card_template,
     "tutor.append": _run_tutor_append,
     "tutor.offerWebSearchNote": _run_tutor_offer_web_search_note,
     "tutor.addPrompt": _run_add_tutor_prompt,

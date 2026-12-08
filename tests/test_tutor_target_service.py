@@ -1645,3 +1645,251 @@ async def test_create_deck_makes_a_new_deck_and_its_parents_only(
     # Matched as create_note matches deck names, ignoring case.
     with pytest.raises(ValueError, match="Deck Japanese::Verbs already exists"):
         await service.create_deck("japanese::verbs")
+
+
+@pytest.fixture
+def note_type_collection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """A real collection behind the tutor, whose note type changes apply at
+    once, synced (so a full sync isn't due yet), with Anki's full-sync question
+    answered by `col.answer_full_sync` and recorded in `col.full_sync_asked`."""
+    from anki.collection import Collection
+
+    from src.services.tutor_settings_service import tutor_settings_service
+
+    # Any: the test hangs its answer to Anki's question on it.
+    col: Any = Collection(str(tmp_path / "collection.anki2"))
+    col.db.execute("update col set ls = scm + 1")
+    col.answer_full_sync = True
+    col.full_sync_asked = 0
+
+    def confirm_schema_modification() -> bool:
+        col.full_sync_asked += 1
+        return col.answer_full_sync
+
+    window = fake_main_window(col)
+    window.confirm_schema_modification = confirm_schema_modification
+    monkeypatch.setattr(target_module, "mw", window)
+    monkeypatch.setattr(target_module, "_reactivate_after_progress", lambda _: None)
+    monkeypatch.setattr(
+        target_module,
+        "add_notetype_legacy",
+        lambda *, parent, notetype: ImmediateCollectionOp(
+            lambda: col.models.add_dict(notetype)
+        ),
+    )
+    monkeypatch.setattr(
+        target_module,
+        "update_notetype_legacy",
+        lambda *, parent, notetype: ImmediateCollectionOp(
+            lambda: col.models.update_dict(notetype)
+        ),
+    )
+    monkeypatch.setattr(tutor_settings_service, "_get_profile_name", lambda: "__test__")
+    yield col
+    col.close()
+
+
+def templates_of(col: Any, name: str) -> list[tuple[str, str, str]]:
+    return [
+        (template["name"], template["qfmt"], template["afmt"])
+        for template in col.models.by_name(name)["tmpls"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_note_type_puts_the_first_two_fields_on_the_stock_cards(
+    note_type_collection: Any,
+) -> None:
+    col = note_type_collection
+    service = TutorTargetService()
+
+    result = await service.create_note_type(
+        "German", "Basic (and reversed card)", ["Word", "Meaning", "Audio", "Notes"]
+    )
+
+    assert result == {
+        "noteType": "German",
+        "fields": ["Word", "Meaning", "Audio", "Notes"],
+        "cardTypes": ["Card 1", "Card 2"],
+        "notOnAnyCard": ["Audio", "Notes"],
+    }
+    (_, front_1, back_1), (_, front_2, back_2) = templates_of(col, "German")
+    assert (front_1, front_2) == ("{{Word}}", "{{Meaning}}")
+    assert "{{Meaning}}" in back_1 and "{{Word}}" in back_2
+    assert not col.schema_changed()
+
+    # Matched ignoring case, as Anki does.
+    with pytest.raises(ValueError, match="Note type German already exists"):
+        await service.create_note_type("german", "Basic", ["A", "B"])
+
+
+@pytest.mark.asyncio
+async def test_create_note_type_renames_filtered_references(
+    note_type_collection: Any,
+) -> None:
+    col = note_type_collection
+    service = TutorTargetService()
+
+    await service.create_note_type("Sentences", "Cloze", ["Sentence", "Extra"])
+    await service.create_note_type(
+        "Spelling", "Basic (type in the answer)", ["Word", "Spelling"]
+    )
+
+    [(_, front, back)] = templates_of(col, "Sentences")
+    assert front == "{{cloze:Sentence}}" and "{{Extra}}" in back
+    [(_, front, _)] = templates_of(col, "Spelling")
+    assert "{{type:Spelling}}" in front
+
+    with pytest.raises(ValueError, match="There's already a field named word"):
+        await service.create_note_type("Bad", "Basic", ["Word", "word"])
+
+    # Stock names given back in another order still each keep their own side.
+    await service.create_note_type("Swapped", "Basic", ["Back", "Front"])
+    [(_, front, back)] = templates_of(col, "Swapped")
+    assert front == "{{Back}}" and back.endswith("{{Front}}")
+
+
+@pytest.mark.asyncio
+async def test_add_field_asks_about_the_full_sync_until_one_is_due(
+    note_type_collection: Any,
+) -> None:
+    col = note_type_collection
+    service = TutorTargetService()
+
+    # A No changes nothing.
+    col.answer_full_sync = False
+    with pytest.raises(ValueError, match="said no to Anki's full sync"):
+        await service.add_field("basic", "Audio")
+    assert col.models.field_names(col.models.by_name("Basic")) == ["Front", "Back"]
+
+    col.answer_full_sync = True
+    result = await service.add_field("basic", "Audio")
+    assert result["fullSyncDue"] is True
+    assert result["notOnAnyCard"] == ["Audio"]
+    assert col.models.field_names(col.models.by_name("Basic")) == [
+        "Front",
+        "Back",
+        "Audio",
+    ]
+    assert col.full_sync_asked == 2
+
+    # Once a full sync is due, Anki asks no more.
+    await service.add_field("Basic", "Notes")
+    assert col.full_sync_asked == 2
+
+    with pytest.raises(ValueError, match="There's already a field named audio"):
+        await service.add_field("Basic", "audio")
+
+
+@pytest.mark.asyncio
+async def test_rename_field_follows_it_into_templates_and_smart_fields(
+    note_type_collection: Any,
+) -> None:
+    from src.services.tutor_settings_service import tutor_settings_service
+
+    col = note_type_collection
+    service = TutorTargetService()
+    basic = col.models.by_name("Basic")
+    await service.add_field("Basic", "Audio")
+    await service.add_field("Basic", "Example")
+    other = col.models.by_name("Basic (and reversed card)")
+
+    def chat(note_type_id: int, target: str, prompt: str) -> SmartFieldCreate:
+        return SmartFieldCreate(
+            note_type_id=note_type_id,
+            deck_id=GLOBAL_DECK_ID,
+            target_field_name=target,
+            enabled=True,
+            settings=ChatSmartFieldSettings(
+                prompt_text=prompt,
+                provider="openai",
+                model="gpt-6-luna",
+                web_search_enabled=False,
+            ),
+        )
+
+    smart_field_service.create_smart_field(
+        chat(basic["id"], "Back", "Translate {{ front }} for {{Example}}.")
+    )
+    smart_field_service.create_smart_field(chat(basic["id"], "Example", "A sentence."))
+    smart_field_service.create_smart_field(
+        SmartFieldCreate(
+            note_type_id=basic["id"],
+            deck_id=GLOBAL_DECK_ID,
+            target_field_name="Audio",
+            enabled=True,
+            settings=TTSSmartFieldSettings(
+                source_field_name="front",
+                provider="openai",
+                model="tts-1",
+                voice_id="alloy",
+            ),
+        )
+    )
+    smart_field_service.create_smart_field(chat(other["id"], "Back", "{{Front}}"))
+    tutor_settings_service.save_excluded_fields(basic["id"], ["Front"])
+    col.db.execute("update col set ls = scm + 1")
+
+    result = await service.rename_field("Basic", "front", "Word")
+
+    assert result["fields"] == ["Word", "Back", "Audio", "Example"]
+    assert result["smartFieldsUpdated"] == 2
+    [(_, front, _)] = templates_of(col, "Basic")
+    assert front == "{{Word}}"
+    by_target = {
+        (field.note_type_id, field.target_field_name): field.settings
+        for field in smart_field_service.get_all_smart_fields()
+    }
+    assert by_target[(basic["id"], "Back")].prompt_text == (  # type: ignore[union-attr]
+        "Translate {{Word}} for {{Example}}."
+    )
+    assert by_target[(basic["id"], "Audio")].source_field_name == "Word"  # type: ignore[union-attr]
+    # Another note type's Front is another field.
+    assert by_target[(other["id"], "Back")].prompt_text == "{{Front}}"  # type: ignore[union-attr]
+    assert tutor_settings_service.get_excluded_fields() == {basic["id"]: ["Word"]}
+
+    # A Smart Field's own field moves with it.
+    await service.rename_field("Basic", "Example", "Sentence")
+    assert (basic["id"], "Sentence") in {
+        (field.note_type_id, field.target_field_name)
+        for field in smart_field_service.get_all_smart_fields()
+    }
+
+    with pytest.raises(ValueError, match="There's already a field named Back"):
+        await service.rename_field("Basic", "Word", "Back")
+    # A change of case alone is allowed.
+    await service.rename_field("Basic", "Word", "word")
+    assert col.models.field_names(col.models.by_name("Basic"))[0] == "word"
+    assert not col.schema_changed()
+
+
+@pytest.mark.asyncio
+async def test_edit_card_template_edits_one_span_and_anki_checks_it(
+    note_type_collection: Any,
+) -> None:
+    col = note_type_collection
+    service = TutorTargetService()
+    await service.add_field("Basic", "Audio")
+    col.db.execute("update col set ls = scm + 1")
+
+    result = await service.edit_card_template(
+        "Basic", "card 1", "back", "{{Back}}", "{{Back}}<br>{{Audio}}"
+    )
+
+    assert result["previousValue"].endswith("{{Back}}")
+    assert result["value"].endswith("{{Back}}<br>{{Audio}}")
+    [(_, _, back)] = templates_of(col, "Basic")
+    assert back == result["value"]
+    assert not col.schema_changed()
+
+    with pytest.raises(ValueError, match="oldText isn't in the template"):
+        await service.edit_card_template("Basic", "Card 1", "front", "{{Nope}}", "")
+    # Anki refuses a template it can't render, and nothing changes.
+    with pytest.raises(Exception, match="Card template"):
+        await service.edit_card_template(
+            "Basic", "Card 1", "front", "{{Front}}", "{{Missing}}"
+        )
+    [(_, front, _)] = templates_of(col, "Basic")
+    assert front == "{{Front}}"
+    with pytest.raises(ValueError, match="Its card types: Card 1"):
+        await service.edit_card_template("Basic", "Card 2", "front", "", "x")

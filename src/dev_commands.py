@@ -51,6 +51,7 @@ from aqt.qt import (
 from PyQt6.QtTest import QTest
 
 from .config import config
+from .event_bus import StateInvalidated, event_bus
 from .services.usage_service import get_times_used, set_times_used
 
 
@@ -212,6 +213,27 @@ def usage(payload: dict[str, Any]) -> dict[str, Any]:
         "count": get_times_used(),
         "rateDialogShown": bool(config.did_show_rate_dialog),
     }
+
+
+def mark_synced(_payload: dict[str, Any]) -> dict[str, Any]:
+    """Makes the collection look freshly synced, so a change that needs a full
+    sync brings up Anki's question about it (a dev profile never syncs, so one
+    is always due)."""
+    assert mw and mw.col and mw.col.db
+    mw.col.db.execute("update col set ls = scm")
+    return {"fullSyncDue": bool(mw.col.schema_changed())}
+
+
+def remove_note_type(payload: dict[str, Any]) -> dict[str, Any]:
+    """Deletes the note type with this name, and its notes, if there is one,
+    so a flow that has the Tutor create it starts afresh."""
+    assert mw and mw.col
+    note_type = mw.col.models.by_name(str(payload["name"]))
+    if note_type is not None:
+        mw.col.models.remove(note_type["id"])
+        # Not an operation, so Anki's hooks don't tell the web its note types changed.
+        event_bus.publish(StateInvalidated())
+    return {"removed": note_type is not None}
 
 
 class _MainThreadEvents(QObject):
@@ -705,6 +727,8 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "dev.qt.resize": resize_window,
     "dev.qt.lang": set_language,
     "dev.usage": usage,
+    "dev.collection.markSynced": mark_synced,
+    "dev.noteType.remove": remove_note_type,
     "dev.qt.keys": send_keys,
     "dev.qt.type": type_text,
     "dev.qt.menu": list_menu,
