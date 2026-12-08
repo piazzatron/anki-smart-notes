@@ -86,6 +86,8 @@ NETWORK_ERRORS = (
     aiohttp.ClientPayloadError,
 )
 
+NETWORK_ERROR_MESSAGE = "Smart Notes couldn't reach its server. Check your internet connection and try again."
+
 
 class ServerError(Exception):
     """A 5xx server failure, worded generically so it is safe to show users.

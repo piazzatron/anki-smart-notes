@@ -37,7 +37,13 @@ from aqt import mw
 from aqt.qt import QApplication
 
 from . import env
-from .api_client import UserDisplayableError, api
+from .api_client import (
+    NETWORK_ERROR_MESSAGE,
+    NETWORK_ERRORS,
+    OutOfCreditsError,
+    UserDisplayableError,
+    api,
+)
 from .app_state import app_state
 from .config import config, get_install_id
 from .constants import SITE_URL_DEV, WEB_APP_DEV_URL
@@ -202,6 +208,9 @@ def _run_on_main_sync(fn: Any) -> Any:
 
     mw.taskman.run_on_main(work)
     return future.result(timeout=30)
+
+
+OUT_OF_CREDITS_MESSAGE = "You're out of credits."
 
 
 @dataclass
@@ -680,6 +689,28 @@ class LocalServer:
         except UserDisplayableError as e:
             logger.info(f"Web command rejected: {command} (HTTP {e.status}): {e}")
             return web.json_response({"ok": False, "error": str(e)}, status=e.status)
+        except OutOfCreditsError:
+            # Expected: refresh the account so the UI shows the plan screen.
+            # Imported here: generation_access imports web_app, which imports
+            # this module.
+            from . import generation_access
+
+            logger.info(f"Web command rejected: {command}: out of credits")
+            await asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: _run_on_main_sync(
+                    generation_access.refresh_account_after_generation_rejected
+                ),
+            )
+            return web.json_response(
+                {"ok": False, "error": OUT_OF_CREDITS_MESSAGE}, status=402
+            )
+        except NETWORK_ERRORS as e:
+            # The user's connection, not a bug: show it, don't report it.
+            logger.info(f"Web command couldn't reach the server: {command}: {e!r}")
+            return web.json_response(
+                {"ok": False, "error": NETWORK_ERROR_MESSAGE}, status=503
+            )
         except Exception as e:
             logger.exception(f"Web command failed: {command}")
             return web.json_response({"ok": False, "error": str(e)}, status=500)

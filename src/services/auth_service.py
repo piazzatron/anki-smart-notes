@@ -32,7 +32,6 @@ import aiohttp
 from ..app_state import app_state
 from ..config import config
 from ..constants import get_server_url
-from ..logger import logger
 from ..sentry import sentry
 
 AUTH_CODE_ERROR_MESSAGES = {
@@ -43,21 +42,17 @@ AUTH_CODE_ERROR_MESSAGES = {
 
 async def exchange_auth_code(code: str) -> str:
     """Exchange a browser-issued, single-use code for an authentication token."""
-    try:
-        async with (
-            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
-            session.post(
-                f"{get_server_url()}/auth/code/exchange",
-                json={"code": code},
-                headers={"x-sn-source": "anki-plugin"},
-            ) as response,
-        ):
-            body: Any = await response.json()
-    except (aiohttp.ClientError, TimeoutError) as error:
-        logger.error(f"Auth code exchange failed: {error}")
-        raise RuntimeError(
-            "Could not reach the Smart Notes server. Check your connection."
-        ) from error
+    # Network errors propagate: the web command handler shows them as a
+    # connection problem without reporting them.
+    async with (
+        aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
+        session.post(
+            f"{get_server_url()}/auth/code/exchange",
+            json={"code": code},
+            headers={"x-sn-source": "anki-plugin"},
+        ) as response,
+    ):
+        body: Any = await response.json()
 
     if response.status != 200:
         error_code = body.get("error") if isinstance(body, dict) else None

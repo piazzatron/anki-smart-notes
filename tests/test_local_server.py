@@ -31,7 +31,9 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import src.api_client
+import src.generation_access
 import src.local_server
+import src.review_claim
 from tests.fixtures import MockConfig
 
 
@@ -1281,3 +1283,133 @@ async def test_window_opened_command_attaches_the_window_session(
     assert resp.status == status
     assert src.api_client.api.amplitude_session_id == expected_session_id
     assert tracked_events == expected_events
+
+
+def _unreachable_server_url() -> str:
+    # A port that was just free: connecting to it is refused.
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+@pytest.mark.parametrize(
+    ("command", "payload"),
+    [
+        ("reviewClaim.get", {}),
+        ("auth.exchangeCode", {"code": "ABC123"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_command_shows_unreachable_server_as_connection_problem(
+    monkeypatch, caplog, command, payload
+):
+    import src.services.auth_service
+
+    config = MockConfig()
+    config.auth_token = "synthetic-auth-token"
+    monkeypatch.setattr(src.api_client, "config", config)
+    monkeypatch.setattr(src.review_claim, "config", config)
+    monkeypatch.setattr(src.api_client, "get_version", lambda: "test")
+    url = _unreachable_server_url()
+    monkeypatch.setattr(src.api_client, "get_server_url", lambda: url)
+    monkeypatch.setattr(src.services.auth_service, "get_server_url", lambda: url)
+
+    server = _make_server()
+    async with TestClient(TestServer(_make_app(server))) as client:
+        with caplog.at_level(logging.INFO, logger="smart_notes"):
+            resp = await client.post(
+                "/api/command",
+                json=_command_request(command, payload),
+                headers={"X-Session-Token": server.session_token},
+            )
+            body = await resp.json()
+
+    assert resp.status == 503
+    assert body == {
+        "ok": False,
+        "error": src.api_client.NETWORK_ERROR_MESSAGE,
+    }
+    assert config.auth_token == "synthetic-auth-token"
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.asyncio
+async def test_review_claim_get_signed_out_hides_offer_without_calling_server(
+    monkeypatch, caplog
+):
+    config = MockConfig()
+    config.auth_token = ""
+    monkeypatch.setattr(src.api_client, "config", config)
+    monkeypatch.setattr(src.review_claim, "config", config)
+    url = _unreachable_server_url()
+    monkeypatch.setattr(src.api_client, "get_server_url", lambda: url)
+
+    server = _make_server()
+    async with TestClient(TestServer(_make_app(server))) as client:
+        with caplog.at_level(logging.INFO, logger="smart_notes"):
+            resp = await client.post(
+                "/api/command",
+                json=_command_request("reviewClaim.get", {}),
+                headers={"X-Session-Token": server.session_token},
+            )
+            body = await resp.json()
+
+    assert resp.status == 200
+    assert body == {"ok": True, "result": {"state": "unavailable"}}
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.asyncio
+async def test_prompt_suggest_out_of_credits_refreshes_account_without_reporting(
+    monkeypatch, caplog
+):
+    config = MockConfig()
+    config.auth_token = "synthetic-auth-token"
+    monkeypatch.setattr(src.api_client, "config", config)
+    monkeypatch.setattr(src.local_server, "config", config)
+    monkeypatch.setattr(src.api_client, "get_version", lambda: "test")
+    monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
+    monkeypatch.setattr(src.local_server, "_prepare_prompt_suggest_args", lambda _: {})
+    refreshes: list[None] = []
+    monkeypatch.setattr(
+        src.generation_access,
+        "refresh_account_after_generation_rejected",
+        lambda: refreshes.append(None),
+    )
+
+    async def out_of_credits(_request):
+        return web.json_response({"error": "out_of_credits"}, status=402)
+
+    upstream = web.Application()
+    upstream.router.add_post("/api/prompt/suggest", out_of_credits)
+    server = _make_server()
+    async with (
+        TestServer(upstream) as backend,
+        TestClient(TestServer(_make_app(server))) as client,
+    ):
+        monkeypatch.setattr(
+            src.api_client, "get_server_url", lambda: str(backend.make_url(""))
+        )
+        with caplog.at_level(logging.INFO, logger="smart_notes"):
+            resp = await client.post(
+                "/api/command",
+                json=_command_request(
+                    "prompts.suggest",
+                    {
+                        "noteTypeId": 123,
+                        "deckId": 1,
+                        "targetFieldName": "Back",
+                        "fieldType": "chat",
+                    },
+                ),
+                headers={"X-Session-Token": server.session_token},
+            )
+            body = await resp.json()
+
+    assert resp.status == 402
+    assert body == {"ok": False, "error": src.local_server.OUT_OF_CREDITS_MESSAGE}
+    assert len(refreshes) == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]

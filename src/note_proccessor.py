@@ -32,6 +32,7 @@ from anki.notes import Note, NoteId
 from aqt import mw
 
 from .api_client import (
+    NETWORK_ERROR_MESSAGE,
     NETWORK_ERRORS,
     DailyCardLimitError,
     OutOfCreditsError,
@@ -588,9 +589,7 @@ class NoteProcessor:
 
         if isinstance(e, NETWORK_ERRORS):
             logger.info(f"Network error generating card: {type(e).__name__}: {e}")
-            show_message_box(
-                "Smart Notes couldn't reach its server. Check your internet connection and try again."
-            )
+            show_message_box(NETWORK_ERROR_MESSAGE)
             return
 
         if isinstance(e, ServerError):

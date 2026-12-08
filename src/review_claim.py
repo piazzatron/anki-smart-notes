@@ -20,6 +20,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 from typing import Literal
 
 from .api_client import api
+from .config import config
 
 ANKIWEB_REVIEW_URL = "https://ankiweb.net/shared/review/1531888719"
 
@@ -31,6 +32,9 @@ ReviewClaimStep = Literal["write", "claim"]
 
 
 async def get_review_claim_state() -> ReviewClaimState:
+    # Signed out, there's no account to grant the month to.
+    if not config.auth_token:
+        return "unavailable"
     response = await api.get_api_response(path="review-claim", method="GET")
     return (await response.json())["state"]
 
