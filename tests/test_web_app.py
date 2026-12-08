@@ -171,6 +171,14 @@ def test_web_ui_errors_reach_sentry_without_the_session_token(
     log = web_app_dialog._SmartNotesWebPage.javaScriptConsoleMessage
     log(MagicMock(), levels.WarningMessageLevel, "a warning", 1, page_url)
     log(MagicMock(), levels.ErrorMessageLevel, "Uncaught TypeError: x", 3, page_url)
+    # Old Anki's bridge script, which it injects into every page
+    log(
+        MagicMock(),
+        levels.ErrorMessageLevel,
+        "Uncaught ReferenceError: qt is not defined",
+        458,
+        page_url,
+    )
 
     assert errors == ["Web UI error: Uncaught TypeError: x (/app:3)"]
 

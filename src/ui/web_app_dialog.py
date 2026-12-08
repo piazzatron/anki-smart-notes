@@ -40,6 +40,11 @@ MAX_SCREEN_USAGE_RATIO = 0.9
 # The web app's --color-canvas. QtWebEngine paints white until the page's first
 # paint, so the window and webview start in the app's color to avoid a flash.
 CANVAS_COLOR = "#100f12"
+# Anki before its per-page web profiles (24.x and older) adds its pycmd bridge
+# script to the default profile, which our pages share, so it runs in them too
+# and fails at `qt.webChannelTransport`: they have no web channel. Harmless, and
+# not our code, so it isn't reported.
+ANKI_BRIDGE_ERROR = "Uncaught ReferenceError: qt is not defined"
 
 
 class WebAppDialog(QDialog):
@@ -113,7 +118,10 @@ class _SmartNotesWebPage(QWebEnginePage):
         # The web UI has no Sentry of its own, so its uncaught errors and
         # console.error calls reach Sentry through the add-on's error logging.
         # Only the path: the page URL carries the local session token.
-        if level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel:
+        if (
+            level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel
+            and message != ANKI_BRIDGE_ERROR
+        ):
             logger.error(
                 f"Web UI error: {message} ({QUrl(sourceID or '').path()}:{lineNumber})"
             )
