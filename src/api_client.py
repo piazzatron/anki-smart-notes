@@ -50,9 +50,13 @@ class UserDisplayableError(Exception):
     instead, even when they carry a message.
     """
 
-    def __init__(self, message: str, *, status: int) -> None:
+    def __init__(
+        self, message: str, *, status: int, code: Optional[str] = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        # The server's `code` for it, which the web shows its own message for.
+        self.code = code
 
 
 class DailyCardLimitError(UserDisplayableError):
@@ -62,6 +66,9 @@ class DailyCardLimitError(UserDisplayableError):
 
 # The `code` the server puts on its 429 for the daily note cap.
 DAILY_CARD_LIMIT_CODE = "daily_card_limit"
+# Codes the add-on gives the web for failures it shows its own message for.
+OUT_OF_CREDITS_CODE = "out_of_credits"
+UNREACHABLE_CODE = "unreachable"
 
 
 # The user's connection failing, timing out, or cutting off a response body
@@ -179,10 +186,16 @@ class APIClient:
 
                 if isinstance(json, dict):
                     message = json.get("message") or json.get("error")
+                    code = json.get("code")
+                    code = code if isinstance(code, str) else None
                     if isinstance(message, str):
-                        if json.get("code") == DAILY_CARD_LIMIT_CODE:
-                            raise DailyCardLimitError(message, status=response.status)
-                        raise UserDisplayableError(message, status=response.status)
+                        if code == DAILY_CARD_LIMIT_CODE:
+                            raise DailyCardLimitError(
+                                message, status=response.status, code=code
+                            )
+                        raise UserDisplayableError(
+                            message, status=response.status, code=code
+                        )
 
                     if response.status == 400:
                         logger.error(json)

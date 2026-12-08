@@ -1063,6 +1063,40 @@ async def test_reports_why_a_field_generated_nothing(
 
 
 @pytest.mark.asyncio
+async def test_one_failing_field_still_lets_the_others_in_its_batch_land(
+    monkeypatch,
+):
+    from src.api_client import UserDisplayableError
+
+    n = MockNote({"f1": "1", "f2": "", "f3": ""}, note_type=NOTE_TYPE_NAME)
+    processor = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=n,
+        prompts_map={"f2": "{{f1}} two", "f3": "{{f1}} three"},
+        options={},
+        allow_empty_fields=False,
+    )
+    chat = processor.field_resolver.chat_provider
+    answer = chat.async_get_chat_response
+
+    async def refuse_three(prompt: str, **kwargs: object) -> str:
+        if "three" in prompt:
+            raise UserDisplayableError("blocked", status=400)
+        return await answer(prompt, **kwargs)
+
+    monkeypatch.setattr(chat, "async_get_chat_response", refuse_three)
+
+    with pytest.raises(UserDisplayableError):
+        await processor.process_note(
+            n, deck_id=1, surface="tutor", overwrite_fields=False
+        )
+
+    # f2 ran beside f3 and is kept, not dropped with the batch.
+    assert n["f2"] == p("1 two")
+    assert n["f3"] == ""
+
+
+@pytest.mark.asyncio
 async def test_cancelled_batch_does_not_stop_background_generation(monkeypatch):
     n = MockNote({"f1": "1", "f2": ""}, note_type=NOTE_TYPE_NAME)
     processor = setup_data(  # type: ignore

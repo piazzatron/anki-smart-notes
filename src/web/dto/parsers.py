@@ -77,6 +77,8 @@ from .models import (
     TutorAddNoteRequest,
     TutorAddPromptPayload,
     TutorAppendPayload,
+    TutorEditFieldPayload,
+    TutorEditFieldRequest,
     TutorGenerateMediaPayload,
     TutorGetFieldPayload,
     TutorGetFieldRequest,
@@ -389,7 +391,9 @@ def _optional_card_id(payload: dict[str, Any]) -> CardId | None:
 
 def parse_tutor_get_field(payload: dict[str, Any]) -> TutorGetFieldRequest:
     raw = cast(TutorGetFieldPayload, payload)
-    return TutorGetFieldRequest(target=raw["target"], field_name=raw["fieldName"])
+    return TutorGetFieldRequest(
+        target=raw["target"], field_name=raw["fieldName"], note_id=raw.get("noteId")
+    )
 
 
 def parse_tutor_update_field(
@@ -403,12 +407,25 @@ def parse_tutor_update_field(
     )
 
 
+def parse_tutor_edit_field(payload: dict[str, Any]) -> TutorEditFieldRequest:
+    raw = cast(TutorEditFieldPayload, payload)
+    return TutorEditFieldRequest(
+        target=raw["target"],
+        field_name=raw["fieldName"],
+        old_text=raw["oldText"],
+        new_text=raw["newText"],
+        note_id=raw.get("noteId"),
+    )
+
+
 def parse_tutor_regenerate_fields(
     payload: dict[str, Any],
 ) -> TutorRegenerateFieldsRequest:
     raw = cast(TutorRegenerateFieldsPayload, payload)
     return TutorRegenerateFieldsRequest(
-        target=raw["target"], field_names=raw["fieldNames"]
+        target=raw["target"],
+        field_names=raw["fieldNames"],
+        note_id=raw.get("noteId"),
     )
 
 
@@ -429,6 +446,7 @@ def parse_tutor_add_note(payload: dict[str, Any]) -> TutorAddNoteRequest:
         deck=raw["deck"].strip(),
         fields=raw["fields"],
         tags=raw.get("tags", []),
+        allow_duplicate=raw.get("allowDuplicate", False),
     )
 
 

@@ -43,17 +43,34 @@ _TAG = re.compile(r"<[^>]*>")
 # Anki's audio references: they play on the card, but a model or voice would read
 # the file name.
 _SOUND_TAG = re.compile(r"\[sound:[^\]]*\]")
+# Ruby furigana, as Yomitan writes it (`<ruby>親<rt>しん</rt></ruby>`): each base and
+# its reading, and the <rp> fallback parentheses and <rb> wrappers to drop. Stripping
+# the tags alone runs the reading into the text ("親しん友").
+_RUBY = re.compile(r"<ruby\b[^>]*>(.*?)</ruby\s*>", re.I | re.S)
+_RUBY_PAIR = re.compile(r"(.*?)<rt\b[^>]*>(.*?)</rt\s*>", re.I | re.S)
+_RUBY_EXTRA = re.compile(r"<rp\b[^>]*>.*?</rp\s*>|</?rb\b[^>]*>", re.I | re.S)
 
 
 def html_to_text(value: str) -> str:
     """Field HTML as the text a reader sees: tags gone, entities decoded, one line per
-    block, so list items and divs don't run together. Sound tags go too."""
-    text = _SOUND_TAG.sub("", _DISPLAY_NONE.sub("", _HIDDEN_CONTENT.sub("", value)))
+    block, so list items and divs don't run together. Sound tags go too, and ruby
+    furigana becomes Anki's ` 親[しん]` syntax."""
+    text = _DISPLAY_NONE.sub("", _HIDDEN_CONTENT.sub("", value))
+    text = _SOUND_TAG.sub("", _RUBY.sub(_ruby_as_brackets, text))
     text = _LINE_BREAK.sub("\n", text)
     # Anki's editor writes &nbsp; for ordinary spaces.
     text = html.unescape(_TAG.sub("", text)).replace("\xa0", " ")
     lines = (line.strip() for line in text.splitlines())
     return "\n".join(line for line in lines if line)
+
+
+def _ruby_as_brackets(ruby: re.Match[str]) -> str:
+    # A space starts each base, as in Anki's syntax, so the reading belongs to that
+    # base only and not to the text before it.
+    return _RUBY_PAIR.sub(
+        lambda pair: f" {pair.group(1).strip()}[{pair.group(2).strip()}]",
+        _RUBY_EXTRA.sub("", ruby.group(1)),
+    )
 
 
 def strip_sound_tags(value: str) -> str:

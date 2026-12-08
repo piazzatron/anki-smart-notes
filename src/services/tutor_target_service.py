@@ -22,24 +22,35 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Callable, Literal, cast
 
 from anki.cards import CardId
+from anki.collection import OpChangesWithId, SearchNode
 from anki.decks import DeckId
 from anki.errors import NotFoundError
-from anki.notes import NoteId
+from anki.notes import NoteFieldsCheckResult, NoteId
 from aqt import mw
 from aqt.editor import EditorMode
+from aqt.operations.deck import add_deck
 from aqt.operations.note import add_note, update_note
 from aqt.operations.scheduling import suspend_cards, unsuspend_cards
 from aqt.qt import QApplication, sip
 
+from ..api_client import (
+    NETWORK_ERRORS,
+    OUT_OF_CREDITS_CODE,
+    UNREACHABLE_CODE,
+    OutOfCreditsError,
+    UserDisplayableError,
+)
 from ..app_state import is_capacity_remaining_or_legacy
 from ..config import config
 from ..constants import GLOBAL_DECK_ID
 from ..dag import generate_fields_dag
 from ..event_bus import ActiveTargetChanged, event_bus
+from ..field_resolver import is_plan_locked
 from ..logger import logger
+from ..prompt_helpers import html_to_text
 from ..sentry import run_async_in_background_with_sentry
 from ..utils.notes_utils import get_note_type_id
 from ..web import dto
@@ -49,6 +60,7 @@ from ..web.dto.models import (
     TutorActiveTargetEventDto,
     TutorAddNoteRequest,
     TutorAddTargetDto,
+    TutorEditFieldRequest,
     TutorEditTargetDto,
     TutorGetFieldRequest,
     TutorRegenerateFieldsRequest,
@@ -323,7 +335,7 @@ class TutorTargetService:
 
         def start() -> None:
             try:
-                resolved = self._resolve_target(request.target)
+                resolved, through = self._resolve_note(request.target, request.note_id)
                 if resolved.editor is None:
                     _require_field(resolved.note, request.field_name)
                     _finish(loop, result, {"value": resolved.note[request.field_name]})
@@ -331,7 +343,7 @@ class TutorTargetService:
 
                 def read_editor_buffer() -> None:
                     try:
-                        current = self._resolve_target(request.target)
+                        current = self._resolve_target(through)
                         _require_field(current.note, request.field_name)
                         _finish(
                             loop,
@@ -352,6 +364,36 @@ class TutorTargetService:
         return await result
 
     async def update_field(self, request: TutorUpdateFieldRequest) -> dict[str, Any]:
+        """Replaces a whole field on the target. Web builds older than edit_field
+        still call it."""
+        return await self._write_field(
+            request.target,
+            None,
+            request.field_name,
+            lambda _current: request.new_value,
+        )
+
+    async def edit_field(self, request: TutorEditFieldRequest) -> dict[str, Any]:
+        """Replaces one span of a field's HTML, or appends to it, leaving the
+        rest (images, audio, formatting) as it is."""
+        return await self._write_field(
+            request.target,
+            request.note_id,
+            request.field_name,
+            lambda current: edited_field(current, request.old_text, request.new_text),
+        )
+
+    async def _write_field(
+        self,
+        target: TutorTargetDto | None,
+        note_id: int | None,
+        field_name: str,
+        new_value: Callable[[str], str],
+    ) -> dict[str, Any]:
+        """Writes `new_value(current value)` into a field of the target's note, or
+        of the note `note_id` names: undoably to the collection, except into an
+        Add window's buffer. Returns what was written, with the previous value
+        and the Smart Fields regenerating from it."""
         loop = asyncio.get_running_loop()
         result: asyncio.Future[dict[str, Any]] = loop.create_future()
 
@@ -360,33 +402,34 @@ class TutorTargetService:
                 main_window = mw
                 if not main_window or not main_window.col:
                     raise RuntimeError("Anki collection is unavailable")
-                resolved = self._resolve_target(request.target)
+                resolved, through = self._resolve_note(target, note_id)
                 if resolved.editor is not None:
                     resolved.editor.call_after_note_saved(
-                        lambda: self._update_editor_field(loop, result, request),
+                        lambda: self._update_editor_field(
+                            loop, result, through, field_name, new_value
+                        ),
                         keepFocus=True,
                     )
                     return
 
-                _require_field(resolved.note, request.field_name)
-                previous_value = resolved.note[request.field_name]
-                resolved.note[request.field_name] = request.new_value
+                _require_field(resolved.note, field_name)
+                previous_value = resolved.note[field_name]
+                value = new_value(previous_value)
+                resolved.note[field_name] = value
 
                 def succeeded(_changes: object) -> None:
-                    if self._handle == request.target:
+                    if through is not None and self._handle == through:
                         self.refresh()
                     _finish(
                         loop,
                         result,
                         {
                             "status": "updated",
-                            "fieldName": request.field_name,
+                            "fieldName": field_name,
                             "previousValue": previous_value,
-                            "value": request.new_value,
-                            "regenerating": self._start_regeneration(
-                                request.target,
-                                [request.field_name],
-                                include_fields=False,
+                            "value": value,
+                            **self._start_regeneration(
+                                resolved, through, [field_name], include_fields=False
                             ),
                         },
                     )
@@ -489,6 +532,13 @@ class TutorTargetService:
                 for field_name, value in request.fields.items():
                     note[field_name] = value
                 note.tags = request.tags
+                # The Add window's duplicate check: a note of the same type with
+                # the same first field.
+                if (
+                    not request.allow_duplicate
+                    and note.fields_check() == NoteFieldsCheckResult.DUPLICATE
+                ):
+                    raise ValueError(_duplicate_error(note))
 
                 def succeeded(_changes: object) -> None:
                     card_ids = [int(card_id) for card_id in note.card_ids()]
@@ -520,6 +570,50 @@ class TutorTargetService:
         )
         return await result
 
+    async def create_deck(self, name: str) -> dict[str, Any]:
+        """Creates a deck by its full name (`Parent::Child`, making missing
+        parents too, as Anki does), as a change Anki can undo. A deck that
+        already has the name is refused."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                if not mw or not mw.col:
+                    raise RuntimeError("Anki collection is unavailable")
+                col = mw.col
+                wanted = name.strip()
+                existing = next(
+                    (
+                        item.name
+                        for item in col.decks.all_names_and_ids(
+                            skip_empty_default=False
+                        )
+                        if item.name.casefold() == wanted.casefold()
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    raise ValueError(f"Deck {existing} already exists")
+
+                def succeeded(changes: OpChangesWithId) -> None:
+                    deck_id = DeckId(changes.id)
+                    _finish(
+                        loop,
+                        result,
+                        {"name": col.decks.name(deck_id), "deckId": int(deck_id)},
+                    )
+
+                add_deck(parent=mw, name=wanted).success(succeeded).failure(
+                    lambda error: _fail(loop, result, error)
+                ).run_in_background()
+                _reactivate_after_progress(QApplication.activeWindow())
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
     async def regenerate_fields(
         self, request: TutorRegenerateFieldsRequest
     ) -> dict[str, Any]:
@@ -528,18 +622,15 @@ class TutorTargetService:
 
         def start() -> None:
             try:
-                note = self._resolve_target(request.target).note
+                resolved, through = self._resolve_note(request.target, request.note_id)
                 for name in request.field_names:
-                    _require_field(note, name)
-                _finish(
-                    loop,
-                    result,
-                    {
-                        "regenerating": self._start_regeneration(
-                            request.target, request.field_names, include_fields=True
-                        )
-                    },
+                    _require_field(resolved.note, name)
+                regeneration = self._start_regeneration(
+                    resolved, through, request.field_names, include_fields=True
                 )
+                if regeneration.get("regenerationSkipped") == OUT_OF_CREDITS_CODE:
+                    raise OutOfCreditsError()
+                _finish(loop, result, regeneration)
             except Exception as error:
                 _fail(loop, result, error)
 
@@ -548,16 +639,19 @@ class TutorTargetService:
 
     def _start_regeneration(
         self,
+        resolved: _ResolvedTarget,
         target: TutorTargetDto | None,
         field_names: list[str],
         *,
         include_fields: bool,
-    ) -> list[str]:
+    ) -> dict[str, Any]:
         """Regenerates, in the background, the Smart Fields that go stale when
         `field_names` change, and with `include_fields` those fields first. The
         note is saved, or the editor reloaded, as each field lands. Returns the
-        fields being regenerated. Runs on the main thread."""
-        resolved = self._resolve_target(target)
+        fields being regenerated (`regenerating`) and, when there are any, their
+        values before (`previousValues`), so the tutor can put one back. `target`
+        is the tutor target the note belongs to, None for another note. Runs on
+        the main thread."""
         note, editor = resolved.note, resolved.editor
         deck_id = resolved.deck_id or GLOBAL_DECK_ID
         smart_fields = smart_field_service.get_smart_fields_for_note(
@@ -566,18 +660,29 @@ class TutorTargetService:
         # Fields by lowercase name, which Smart Fields use, to their real names.
         note_fields = {field.lower(): field for field in note.keys()}  # noqa: SIM118 -- Note has no __iter__
 
-        smart_targets = {f.target_field_name.lower() for f in smart_fields}
+        smart_targets = {f.target_field_name.lower(): f for f in smart_fields}
         regenerating: list[str] = []
         # Lowercase names of the Smart Fields each requested field feeds.
         stale_by_name: dict[str, set[str]] = {}
         for name in dict.fromkeys(field_names):
-            if include_fields and name.lower() in smart_targets:
+            requested = smart_targets.get(name.lower())
+            if (
+                include_fields
+                and requested is not None
+                and not is_plan_locked(requested)
+            ):
                 regenerating.append(note_fields[name.lower()])
             stale = generate_fields_dag(
                 note, smart_fields, overwrite_fields=True, downstream_of=name
             )
             stale_by_name[name] = set(stale)
-            regenerating.extend(node.field_upper for node in stale.values())
+            # Only what will run is listed: what reads the field is skipped
+            # when its automatic generation is off or the plan locks it.
+            regenerating.extend(
+                node.field_upper
+                for node in stale.values()
+                if not node.manual and not is_plan_locked(node.smart_field)
+            )
         regenerating = list(dict.fromkeys(regenerating))
 
         # A requested field that another requested field feeds regenerates with
@@ -592,17 +697,33 @@ class TutorTargetService:
             )
         ]
         processor = self._processor
-        if (
-            not regenerating
-            or processor is None
-            or not is_capacity_remaining_or_legacy()
-        ):
-            return []
+        if not regenerating or processor is None:
+            return {"regenerating": []}
+        if not is_capacity_remaining_or_legacy():
+            return {"regenerating": [], "regenerationSkipped": OUT_OF_CREDITS_CODE}
+        previous_values = {name: note[name] for name in regenerating}
+        # The conversation it started in, which hears if it fails.
+        session_id = self.current_target_event["encounterId"]
 
         def refresh() -> None:
             if editor is not None:
                 editor.loadNoteKeepingFocus()
-            elif (
+                return
+            # Another note, by id: an editor showing it (the Browser) holds its
+            # own copy, which would keep the old values and save them over the
+            # new ones on the user's next edit. It reloads from the collection
+            # once its own pending save is in.
+            for binding in list(self._editor_bindings.values()):
+                shown = binding.editor.note
+                if shown is not None and shown.id == note.id:
+                    reload_editor = binding.editor
+
+                    def reload(shown: Note = shown, ed: Editor = reload_editor) -> None:
+                        shown.load()
+                        ed.loadNoteKeepingFocus()
+
+                    reload_editor.call_after_note_saved(reload, keepFocus=True)
+            if (
                 mw
                 and mw.state == "review"
                 and mw.reviewer.card
@@ -635,45 +756,73 @@ class TutorTargetService:
 
         def finished(_: object) -> None:
             # The tutor's context carries the fields, so it gets the new values.
-            if self._handle == target:
+            if target is not None and self._handle == target:
                 self.refresh()
 
+        def failed(error: Exception) -> None:
+            code = _failure_code(error)
+            if code == "error":
+                logger.error(f"Tutor regeneration failed: {error!r}")
+            else:
+                logger.info(f"Tutor regeneration failed: {code}")
+            if isinstance(error, OutOfCreditsError):
+                # Imported here: generation_access imports the local server,
+                # which imports this module.
+                from ..generation_access import refresh_account_quietly
+
+                # The tutor shows the block itself, without the main window.
+                refresh_account_quietly()
+            # The fields still holding their old values are the ones that
+            # didn't regenerate; the others were saved and journaled.
+            unchanged = [n for n in regenerating if note[n] == previous_values[n]]
+            self.journal(
+                session_id,
+                {
+                    "type": "fields_failed",
+                    "fields": unchanged or regenerating,
+                    "code": code,
+                },
+            )
+            finished(None)
+
+        # The transcript shows a failure, so Anki's error dialog doesn't.
         run_async_in_background_with_sentry(
-            regenerate,
-            finished,
-            lambda error: logger.error(f"Tutor regeneration failed: {error}"),
+            regenerate, finished, failed, show_error=False
         )
-        return regenerating
+        return {"regenerating": regenerating, "previousValues": previous_values}
 
     def _update_editor_field(
         self,
         loop: asyncio.AbstractEventLoop,
         result: asyncio.Future[dict[str, Any]],
-        request: TutorUpdateFieldRequest,
+        target: TutorTargetDto | None,
+        field_name: str,
+        new_value: Callable[[str], str],
     ) -> None:
         try:
-            resolved = self._resolve_target(request.target)
+            resolved = self._resolve_target(target)
             if resolved.editor is None:
                 raise ValueError("The editor target is stale. Ask the user to retry.")
-            _require_field(resolved.note, request.field_name)
-            previous_value = resolved.note[request.field_name]
-            resolved.note[request.field_name] = request.new_value
+            _require_field(resolved.note, field_name)
+            previous_value = resolved.note[field_name]
+            value = new_value(previous_value)
+            resolved.note[field_name] = value
             editor = resolved.editor
 
             def finish(status: Literal["updated", "buffered"]) -> None:
                 editor.loadNoteKeepingFocus()
-                if self._handle == request.target:
+                if self._handle == target:
                     self.activate_editor(editor)
                 _finish(
                     loop,
                     result,
                     {
                         "status": status,
-                        "fieldName": request.field_name,
+                        "fieldName": field_name,
                         "previousValue": previous_value,
-                        "value": request.new_value,
-                        "regenerating": self._start_regeneration(
-                            request.target, [request.field_name], include_fields=False
+                        "value": value,
+                        **self._start_regeneration(
+                            resolved, target, [field_name], include_fields=False
                         ),
                     },
                 )
@@ -681,7 +830,7 @@ class TutorTargetService:
             # Only the Add window has a Save boundary the user owns. Browser and
             # Edit Current save an existing note on every edit, so write it to
             # the collection (undoably) rather than claim it is still unsaved.
-            if request.target is not None and request.target["mode"] == "add":
+            if target is not None and target["mode"] == "add":
                 finish("buffered")
                 return
 
@@ -691,6 +840,26 @@ class TutorTargetService:
             _reactivate_after_progress(QApplication.activeWindow())
         except Exception as error:
             _fail(loop, result, error)
+
+    def _resolve_note(
+        self, target: TutorTargetDto | None, note_id: int | None
+    ) -> tuple[_ResolvedTarget, TutorTargetDto | None]:
+        """The note a field tool works on, and the tutor target it belongs to.
+        Without `note_id`, or with the id of the target's own note, it's the
+        target's, so an open editor's buffer isn't written behind its back.
+        Otherwise it's that note in the collection, whose Smart Fields use the
+        deck of its first card, with no target."""
+        if note_id is None or note_id == _target_note_id(target):
+            return self._resolve_target(target), target
+        if not mw or not mw.col:
+            raise RuntimeError("Anki collection is unavailable")
+        try:
+            note = mw.col.get_note(NoteId(note_id))
+        except NotFoundError as error:
+            raise ValueError(f"No note with id {note_id}") from error
+        card_ids = note.card_ids()
+        deck_id = mw.col.get_card(card_ids[0]).did if card_ids else None
+        return _ResolvedTarget(note=note, editor=None, deck_id=deck_id), None
 
     def _resolve_target(self, target: TutorTargetDto | None) -> _ResolvedTarget:
         if not mw or not mw.col:
@@ -902,10 +1071,74 @@ def _resolve_deck(name: str) -> DeckId:
     raise ValueError(f"Unknown deck: {name}. Valid decks: {', '.join(_deck_names())}")
 
 
+def _duplicate_error(note: Note) -> str:
+    """Why a new note wasn't added: the notes that already have its first field."""
+    if not mw or not mw.col:
+        raise RuntimeError("Anki collection is unavailable")
+    search = mw.col.build_search_string(
+        SearchNode(
+            dupe=SearchNode.Dupe(notetype_id=note.mid, first_field=note.fields[0])
+        )
+    )
+    existing = ", ".join(
+        f"note {note_id} ({html_to_text(mw.col.get_note(note_id).fields[0])[:100]})"
+        for note_id in mw.col.find_notes(search)
+    )
+    return (
+        f"Not added: a note of this type already has this first field: {existing}. "
+        "Tell the user; to add it anyway, call again with allowDuplicate: true."
+    )
+
+
+def _failure_code(error: Exception) -> str:
+    """What a failed regeneration came to, as a code the web has a message for:
+    out of credits, the plan, the connection, or "error" for anything else."""
+    if isinstance(error, OutOfCreditsError):
+        return OUT_OF_CREDITS_CODE
+    if isinstance(error, UserDisplayableError) and error.code:
+        return error.code
+    if isinstance(error, NETWORK_ERRORS):
+        return UNREACHABLE_CODE
+    return "error"
+
+
+def _target_note_id(target: TutorTargetDto | None) -> int | None:
+    """The id of the note a review or edit target shows; an Add buffer has none."""
+    if target is None or target["mode"] == "add" or not mw or not mw.col:
+        return None
+    if target["mode"] == "edit":
+        return target["noteId"]
+    try:
+        return int(mw.col.get_card(CardId(target["cardId"])).nid)
+    except NotFoundError:
+        return None
+
+
 def _deck_name(deck_id: int | None) -> str | None:
     if deck_id is None or not mw or not mw.col:
         return None
     return mw.col.decks.name_if_exists(DeckId(deck_id))
+
+
+def edited_field(current: str, old_text: str, new_text: str) -> str:
+    """The field's HTML with `old_text`, which must occur in it exactly once,
+    replaced by `new_text`. An empty `old_text` appends `new_text` on a line of
+    its own. The error for a missing or repeated `old_text` carries the field's
+    HTML, so the model can retry without reading it again."""
+    if not old_text:
+        return f"{current}<br>{new_text}" if current else new_text
+
+    matches = current.count(old_text)
+    if matches != 1:
+        problem = (
+            "oldText isn't in the field"
+            if matches == 0
+            else f"oldText occurs {matches} times in the field; include more of the text around it"
+        )
+        raise ValueError(
+            f"{problem}, so nothing was changed. The field's current HTML: {current or '(empty)'}"
+        )
+    return current.replace(old_text, new_text, 1)
 
 
 def _require_field(note: Note, field_name: str) -> None:

@@ -477,6 +477,11 @@ class TutorSmartFieldDto(TypedDict):
     kind: Literal["text", "voice", "image"]
     # The fields its prompt references, or a voice's source field.
     reads: list[str]
+    # A text or image Smart Field's prompt; None for voice.
+    prompt: str | None
+    # True for the Smart Field that applies to all decks, False for the one made
+    # for the card's deck only.
+    allDecks: bool
     # Whether automatic generation is on.
     automatic: bool
 
@@ -491,15 +496,23 @@ class TutorActiveTargetEventDto(TypedDict):
 class TutorGetFieldPayload(TypedDict):
     target: TutorTargetDto | None
     fieldName: str
+    # A note in the collection to work on instead of the target's.
+    noteId: NotRequired[int]
 
 
 class TutorUpdateFieldPayload(TutorGetFieldPayload):
     newValue: str
 
 
+class TutorEditFieldPayload(TutorGetFieldPayload):
+    oldText: str
+    newText: str
+
+
 class TutorRegenerateFieldsPayload(TypedDict):
     target: TutorTargetDto | None
     fieldNames: list[str]
+    noteId: NotRequired[int]
 
 
 class TutorSetSuspendedPayload(TypedDict):
@@ -510,6 +523,7 @@ class TutorSetSuspendedPayload(TypedDict):
 
 class _TutorAddNoteOptions(TypedDict, total=False):
     tags: list[str]
+    allowDuplicate: bool
 
 
 class TutorAddNotePayload(_TutorAddNoteOptions):
@@ -550,6 +564,8 @@ class TutorOfferWebSearchNotePayload(TypedDict):
 class TutorGetFieldRequest:
     target: TutorTargetDto | None
     field_name: str
+    # A note in the collection to work on instead of the target's.
+    note_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -560,9 +576,19 @@ class TutorUpdateFieldRequest:
 
 
 @dataclass(frozen=True)
+class TutorEditFieldRequest:
+    target: TutorTargetDto | None
+    field_name: str
+    old_text: str
+    new_text: str
+    note_id: int | None = None
+
+
+@dataclass(frozen=True)
 class TutorRegenerateFieldsRequest:
     target: TutorTargetDto | None
     field_names: list[str]
+    note_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -579,6 +605,8 @@ class TutorAddNoteRequest:
     deck: str
     fields: dict[str, str]
     tags: list[str]
+    # Add it even when a note of its type has the same first field.
+    allow_duplicate: bool = False
 
 
 @dataclass(frozen=True)

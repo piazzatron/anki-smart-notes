@@ -515,7 +515,10 @@ class NoteProcessor:
                     asyncio.create_task(self._poll_cancel(cancel)) if cancel else None
                 )
                 try:
-                    responses = await asyncio.gather(*batch_tasks.values())
+                    # One field failing still lets the others in the batch land.
+                    responses = await asyncio.gather(
+                        *batch_tasks.values(), return_exceptions=True
+                    )
                 finally:
                     if cancel_task:
                         cancel_task.cancel()
@@ -526,8 +529,13 @@ class NoteProcessor:
                     logger.debug("Individual field generation cancelled by user")
                     return did_update
 
+                failure = next(
+                    (r for r in responses if isinstance(r, BaseException)), None
+                )
                 for field, response in zip(batch_tasks.keys(), responses):
                     node = dag[field]
+                    if isinstance(response, BaseException):
+                        continue
                     if node.skip_reason:
                         skipped.append(node.skip_reason)
                     if response:
@@ -558,6 +566,10 @@ class NoteProcessor:
                     dag.pop(field)
                     if on_field_update:
                         run_on_main(on_field_update)
+                # The batch's other fields are saved; what reads the failed one
+                # can't go on.
+                if failure is not None:
+                    raise failure
 
         finally:
             if will_show_progress:

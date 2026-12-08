@@ -268,8 +268,9 @@ def build_tutor_active_target(
     if note_type is None:
         raise ValueError("Tutor target note has no note type")
     note_type_name = str(note_type["name"])
-    first_field_value = _tutor_text(note[field_names[0]]) if field_names else ""
-    question = _tutor_text(card.question()) if card else None
+    first_field_value = _title_text(note[field_names[0]]) if field_names else ""
+    question_html = card.question() if card else None
+    question = None if question_html is None else _tutor_text(question_html)
     question_field = (
         _question_field_title(str(card.template()["qfmt"]), note)
         if card and note_type["type"] != MODEL_CLOZE
@@ -288,7 +289,9 @@ def build_tutor_active_target(
             )
             if question_field is not None
             else _plain_title(
-                _first_line(question or "") or deck_name or note_type_name
+                _first_line(_title_text(question_html or ""))
+                or deck_name
+                or note_type_name
             )
         )
     else:
@@ -304,7 +307,7 @@ def build_tutor_active_target(
         fields=[
             TutorFieldDto(name=name, value=text)
             for name in field_names
-            if (text := _tutor_text(note[name]))
+            if (text := _tutor_field_text(note[name]))
         ],
         question=question,
         cardType=str(card.template()["name"]) if card else None,
@@ -323,12 +326,15 @@ _SMART_FIELD_KINDS: dict[str, Literal["text", "voice", "image"]] = {
 
 def _tutor_smart_field(field: SmartField) -> TutorSmartFieldDto:
     settings = field.settings
+    voice = isinstance(settings, TTSSmartFieldSettings)
     return TutorSmartFieldDto(
         field=field.target_field_name,
         kind=_SMART_FIELD_KINDS[field.field_type],
         reads=[settings.source_field_name]
-        if isinstance(settings, TTSSmartFieldSettings)
+        if voice
         else get_prompt_fields(settings.prompt_text, lower=False),
+        prompt=None if voice else settings.prompt_text,
+        allDecks=field.deck_id == GLOBAL_DECK_ID,
         automatic=field.enabled,
     )
 
@@ -355,6 +361,28 @@ def _tutor_text(value: str) -> str:
     return html_to_text(_MEDIA_TAG.sub("", value))
 
 
+# Ruby's wrapper tags. Titles drop them before html_to_text, so its ruby pass leaves
+# ruby alone and titles show plain text, never `親[しん]` brackets.
+_RUBY_WRAPPER = re.compile(r"</?ruby\b[^>]*>", re.I)
+
+
+def _title_text(value: str) -> str:
+    """Card HTML as a title's plain text, without media or furigana brackets."""
+    return _tutor_text(_RUBY_WRAPPER.sub("", value))
+
+
+_IMG_TAG = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]*)[^>]*>""", re.I)
+_SOUND_REF = re.compile(r"\[sound:([^\]]*)\]")
+
+
+def _tutor_field_text(value: str) -> str:
+    """A field as plain text with its images and audio as `[image: file]` and
+    `[audio: file]` markers: the tutor can't see or hear them, but it must know
+    they're there so an edit keeps them."""
+    marked = _SOUND_REF.sub(r"[audio: \1]", _IMG_TAG.sub(r"[image: \1]", value))
+    return html_to_text(marked)
+
+
 # A field reference in a card template, `{{Field}}` or `{{filter:Field}}`; sections
 # (`{{#Field}}`, `{{^Field}}`, `{{/Field}}`) and comments (`{{!…}}`) are left out.
 _TEMPLATE_FIELD = re.compile(r"\{\{([^#^/!{}][^{}]*)\}\}")
@@ -377,7 +405,7 @@ def _question_field_title(qfmt: str, note: Note) -> CardTitleDto | None:
         *filters, name = (part.strip() for part in reference.split(":"))
         if name not in note or _HIDDEN_FILTERS.intersection(filters):
             continue
-        text = _tutor_text(note[name])
+        text = _title_text(note[name])
         if "kanji" in filters:
             text = _FURIGANA.sub(r"\1", text)
         elif "kana" in filters:

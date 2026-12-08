@@ -53,6 +53,7 @@ from .models import (
 from .models.smart_fields import (
     ChatSmartFieldSettings,
     ImageSmartFieldSettings,
+    SmartField,
     TTSGenerationSettings,
     TTSSmartFieldSettings,
 )
@@ -97,7 +98,7 @@ class FieldResolver:
 
         # The free plan has no image generation. Skip those fields quietly
         # rather than fail every note that has one.
-        if field_type == "image" and is_free_plan():
+        if field_type == "image" and is_plan_locked(node.smart_field):
             logger.debug(f"Skipping image field {node.field} on the free plan")
             node.skip_reason = "free_plan_lock"
             return None
@@ -347,6 +348,23 @@ class FieldResolver:
             note_id=_server_note_id(note),
             surface=surface,
         )
+
+
+def is_plan_locked(smart_field: SmartField) -> bool:
+    """Whether the user's plan keeps this Smart Field from generating, so the
+    resolver skips it: images on the free plan, or a voice the plan can't use
+    (it reads with the plan's own voice when there is one)."""
+    if smart_field.field_type == "image":
+        return is_free_plan()
+    settings = smart_field.settings
+    if isinstance(settings, TTSSmartFieldSettings):
+        voice = TTSGenerationSettings(
+            provider=settings.provider,
+            model=settings.model,
+            voice_id=settings.voice_id,
+        )
+        return plan_voice(voice, allowed_voices()) is None
+    return False
 
 
 # Notes in the Add dialog aren't saved yet and all have id 0. Each gets its own

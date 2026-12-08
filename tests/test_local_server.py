@@ -652,7 +652,8 @@ async def test_prompt_generate_preserves_api_errors_and_reports_only_server_fail
     async def reject_prompt(request):
         assert (await request.json())["target_field"] == "Back"
         return web.json_response(
-            {"message": "upstream-error-sentinel"}, status=upstream_status
+            {"message": "upstream-error-sentinel", "code": "not_on_plan"},
+            status=upstream_status,
         )
 
     upstream = web.Application()
@@ -686,6 +687,8 @@ async def test_prompt_generate_preserves_api_errors_and_reports_only_server_fail
         if upstream_status < 500:
             assert response.status == upstream_status
             assert body["error"] == "upstream-error-sentinel"
+            # The web shows its own message for a code it knows.
+            assert body["code"] == "not_on_plan"
         else:
             assert response.status == 500
             assert body["error"] == "Something went wrong. Please try again soon."
@@ -1331,6 +1334,7 @@ async def test_command_shows_unreachable_server_as_connection_problem(
     assert body == {
         "ok": False,
         "error": src.api_client.NETWORK_ERROR_MESSAGE,
+        "code": "unreachable",
     }
     assert config.auth_token == "synthetic-auth-token"
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
@@ -1410,6 +1414,50 @@ async def test_prompt_suggest_out_of_credits_refreshes_account_without_reporting
             body = await resp.json()
 
     assert resp.status == 402
-    assert body == {"ok": False, "error": src.local_server.OUT_OF_CREDITS_MESSAGE}
+    # The code is what the web shows its own message for.
+    assert body == {
+        "ok": False,
+        "error": src.local_server.OUT_OF_CREDITS_MESSAGE,
+        "code": "out_of_credits",
+    }
     assert len(refreshes) == 1
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.asyncio
+async def test_tutor_out_of_credits_refreshes_the_account_without_opening_smart_notes(
+    monkeypatch,
+):
+    monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
+    refreshes: list[str] = []
+    monkeypatch.setattr(
+        src.generation_access,
+        "refresh_account_quietly",
+        lambda: refreshes.append("quiet"),
+    )
+    monkeypatch.setattr(
+        src.generation_access,
+        "refresh_account_after_generation_rejected",
+        lambda: refreshes.append("opens Smart Notes"),
+    )
+    monkeypatch.setattr(
+        src.local_server.tutor_target_service,
+        "regenerate_fields",
+        AsyncMock(side_effect=src.api_client.OutOfCreditsError()),
+    )
+
+    server = _make_server()
+    async with TestClient(TestServer(_make_app(server))) as client:
+        resp = await client.post(
+            "/api/command",
+            json=_command_request(
+                "tutor.regenerateFields", {"target": None, "fieldNames": ["Image"]}
+            ),
+            headers={"X-Session-Token": server.session_token},
+        )
+        body = await resp.json()
+
+    assert resp.status == 402
+    assert body["code"] == "out_of_credits"
+    # The tutor shows the block itself, so the main window stays shut.
+    assert refreshes == ["quiet"]

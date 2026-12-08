@@ -158,8 +158,12 @@ class Sentry:
         )
 
     def wrap_async(
-        self, fn: Callable[..., Any]
+        self, fn: Callable[..., Any], show_error: bool = True
     ) -> Callable[[], Coroutine[Any, Any, Any]]:
+        """Reports an unexpected failure of `fn` to Sentry and, with
+        `show_error`, in Anki's error dialog; the caller's failure callback still
+        gets it."""
+
         async def wrapped(*args: Any, **kwargs: Any):
             try:
                 return await fn(*args, **kwargs)
@@ -172,7 +176,8 @@ class Sentry:
                     logger.debug(f"Sentry: capturing exception {e}")
 
                     self.capture_exception(e)
-                    self._show_error_message(e)
+                    if show_error:
+                        self._show_error_message(e)
                     raise
                 else:
                     raise e
@@ -298,15 +303,18 @@ def run_async_in_background_with_sentry(
     on_failure: Optional[Callable[[Exception], None]] = None,
     with_progress: bool = False,
     use_collection: bool = True,
+    show_error: bool = True,
 ):
-    "Runs an async operation in the background and calls on_success when done."
+    """Runs an async operation in the background and calls on_success when done.
+    Without `show_error`, an unexpected failure is still reported to Sentry but
+    left to `on_failure` to show, rather than Anki's error dialog."""
 
     if not mw:
         raise Exception("Error: mw not found in run_async_in_background")
 
     # Wrap for sentry error reporting
     if sentry:
-        op = sentry.wrap_async(op)
+        op = sentry.wrap_async(op, show_error=show_error)
         on_success = sentry.wrap(on_success)
         if on_failure:
             on_failure = sentry.wrap(on_failure)

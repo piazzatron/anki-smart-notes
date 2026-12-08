@@ -108,6 +108,12 @@ def refresh_account_if_trial_ended(
     app_state.update_account_state(on_updated=on_updated)
 
 
+def refresh_account_quietly() -> None:
+    """Refresh stale account data after a rejected generation, without opening
+    Smart Notes: for the tutor, which shows the block in its own window."""
+    app_state.update_account_state()
+
+
 def refresh_account_after_generation_rejected() -> None:
     """Refresh stale account data before deciding whether to open the account UI."""
     app_state.update_account_state(on_updated=_open_web_app_if_still_blocked)

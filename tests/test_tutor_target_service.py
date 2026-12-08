@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, cast
 from unittest.mock import MagicMock
@@ -30,6 +31,7 @@ from anki.cards import Card
 from anki.decks import DeckId
 from aqt.editor import Editor, EditorMode
 
+from src.api_client import OutOfCreditsError
 from src.constants import GLOBAL_DECK_ID
 from src.models.smart_fields import (
     ChatSmartFieldSettings,
@@ -66,7 +68,7 @@ def sqlite_database(
 
 
 class ImmediateCollectionOp:
-    def __init__(self, before_success: Callable[[], None] | None = None) -> None:
+    def __init__(self, before_success: Callable[[], object] | None = None) -> None:
         self._before_success = before_success
         self._success: Callable[[object], None] | None = None
 
@@ -78,10 +80,10 @@ class ImmediateCollectionOp:
         return self
 
     def run_in_background(self) -> None:
-        if self._before_success is not None:
-            self._before_success()
+        # What the collection call returned, as Anki's op hands it to success.
+        changes = self._before_success() if self._before_success else None
         assert self._success is not None
-        self._success(SimpleNamespace())
+        self._success(SimpleNamespace() if changes is None else changes)
 
 
 class FakeSignal:
@@ -110,6 +112,10 @@ class TutorMockNote(MockNote):
 
     def card_ids(self) -> list[int]:
         return self.generated_card_ids
+
+    def fields_check(self) -> int:
+        # Anki's NoteFieldsCheckResult.NORMAL: not a duplicate.
+        return 0
 
 
 class FakeEditor:
@@ -175,6 +181,83 @@ async def test_review_update_is_undoable_and_returns_previous_value(
     update_note.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("current", "old_text", "new_text", "expected"),
+    [
+        # Only the matched span changes: the image and audio around it stay.
+        (
+            'Mitochondria <img src="cell.jpg"> make ATP[sound:atp.mp3]',
+            "make ATP",
+            "make most ATP",
+            'Mitochondria <img src="cell.jpg"> make most ATP[sound:atp.mp3]',
+        ),
+        # An empty oldText appends, on a line of its own after what's there.
+        (
+            '<img src="cell.jpg">',
+            "",
+            "Powerhouse",
+            '<img src="cell.jpg"><br>Powerhouse',
+        ),
+        ("", "", "Powerhouse", "Powerhouse"),
+    ],
+)
+def test_edited_field_changes_only_the_span_it_names(
+    current: str, old_text: str, new_text: str, expected: str
+) -> None:
+    assert target_module.edited_field(current, old_text, new_text) == expected
+
+
+@pytest.mark.parametrize("old_text", ["nucleus", "ATP"])
+def test_edited_field_refuses_text_that_isnt_there_exactly_once(old_text: str) -> None:
+    current = 'ATP in, <img src="cell.jpg"> ATP out'
+    # The error carries the field's HTML, so the model can retry in one step.
+    with pytest.raises(ValueError, match=re.escape(current)):
+        target_module.edited_field(current, old_text, "glucose")
+
+
+@pytest.mark.asyncio
+async def test_review_edit_writes_only_a_matched_span(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = 'Make ATP <img src="cell.jpg">[sound:atp.mp3]'
+    note = TutorMockNote({"Front": "Mitochondria", "Extra": original}, note_id=42)
+    card = MockCard(id=99, did=7, note=note)
+    collection = SimpleNamespace(get_card=lambda _card_id: card)
+    monkeypatch.setattr(target_module, "mw", fake_main_window(collection))
+    update_note = MagicMock(return_value=ImmediateCollectionOp())
+    monkeypatch.setattr(target_module, "update_note", update_note)
+    service = TutorTargetService()
+
+    def edit(old_text: str, new_text: str) -> Any:
+        return service.edit_field(
+            dto.parse_tutor_edit_field(
+                {
+                    "target": {"mode": "review", "cardId": 99},
+                    "fieldName": "Extra",
+                    "oldText": old_text,
+                    "newText": new_text,
+                }
+            )
+        )
+
+    with pytest.raises(ValueError, match="isn't in the field"):
+        await edit("Make NADH", "Make GTP")
+    assert note["Extra"] == original
+    update_note.assert_not_called()
+
+    result = await edit("", "The cell's powerhouse")
+
+    assert result == {
+        "status": "updated",
+        "fieldName": "Extra",
+        "previousValue": original,
+        "value": f"{original}<br>The cell's powerhouse",
+        "regenerating": [],
+    }
+    assert note["Extra"] == result["value"]
+    update_note.assert_called_once()
+
+
 @pytest.mark.parametrize("reviewer_state", ["question", "answer"])
 def test_reviewer_target_describes_the_card_being_asked(
     monkeypatch: pytest.MonkeyPatch, reviewer_state: str
@@ -183,8 +266,10 @@ def test_reviewer_target_describes_the_card_being_asked(
         {
             "Word": "<b>食べる</b>",
             "Audio": "[sound:taberu.mp3]",
+            "Picture": '<img class="big" src="eat.jpg">',
             "Notes": "",
             "Meaning": "to eat<br>to consume",
+            "Example": "<ruby>親<rt>しん</rt></ruby><ruby>友<rt>ゆう</rt></ruby>と食べる",
         },
         note_id=42,
     )
@@ -204,12 +289,22 @@ def test_reviewer_target_describes_the_card_being_asked(
     TutorTargetService().activate_reviewer(cast(Card, card))
 
     target = bus.publish.call_args.args[0].payload["target"]
-    # Empty and media-only fields carry nothing the tutor can use.
+    # Media shows as markers, so an edit knows to keep it; empty fields are left out.
     assert target["fields"] == [
         {"name": "Word", "value": "食べる"},
+        {"name": "Audio", "value": "[audio: taberu.mp3]"},
+        {"name": "Picture", "value": "[image: eat.jpg]"},
         {"name": "Meaning", "value": "to eat\nto consume"},
+        {"name": "Example", "value": "親[しん] 友[ゆう]と食べる"},
     ]
-    assert target["fieldNames"] == ["Word", "Audio", "Notes", "Meaning"]
+    assert target["fieldNames"] == [
+        "Word",
+        "Audio",
+        "Picture",
+        "Notes",
+        "Meaning",
+        "Example",
+    ]
     assert target["question"] == "Reading of 食べる?"
     assert target["cardType"] == "Recognition"
     assert target["answerShown"] is (reviewer_state == "answer")
@@ -343,6 +438,25 @@ def test_a_reviewed_card_is_named_by_the_prompt_its_template_shows(
             "Biology",
             {"text": NOTE_TYPE_NAME, "furigana": False},
         ),
+        # Ruby furigana stays out of plain titles, which would show its brackets.
+        (
+            {"mode": "add", "bufferId": "b1"},
+            "<ruby>親<rt>しん</rt></ruby>友",
+            None,
+            "",
+            False,
+            "Biology",
+            {"text": "親しん友", "furigana": False},
+        ),
+        (
+            {"mode": "review", "cardId": 42},
+            "mitochondria",
+            "<ruby>親<rt>しん</rt></ruby>友 [...]",
+            "{{cloze:Prompt}}",
+            True,
+            "Biology",
+            {"text": "親しん友 [...]", "furigana": False},
+        ),
     ],
 )
 def test_target_title_names_the_card(
@@ -419,11 +533,22 @@ def test_target_lists_the_smart_fields_generation_uses(
 
     target = bus.publish.call_args.args[0].payload["target"]
     assert sorted(target["smartFields"], key=lambda field: field["field"]) == [
-        {"field": "Audio", "kind": "voice", "reads": ["Back"], "automatic": False},
+        {
+            "field": "Audio",
+            "kind": "voice",
+            "reads": ["Back"],
+            "prompt": None,
+            "allDecks": True,
+            "automatic": False,
+        },
         {
             "field": "Back",
             "kind": "text",
             "reads": ["Front", "Extra"],
+            # The tutor edits a prompt by a span of it, so it needs the whole text.
+            "prompt": "{{Front}} and {{Extra}}",
+            # The model edits this deck's own one, not the all-decks one it hides.
+            "allDecks": False,
             "automatic": True,
         },
     ]
@@ -975,7 +1100,7 @@ async def test_regenerating_several_fields_generates_each_once(
     monkeypatch.setattr(
         target_module,
         "run_async_in_background_with_sentry",
-        lambda run, _done, _fail: background.append(run),
+        lambda run, _done, _fail, **_: background.append(run),
     )
     calls: list[tuple[str | None, str | None]] = []
 
@@ -1011,6 +1136,279 @@ async def test_regenerating_several_fields_generates_each_once(
         "TTS",
     ]
     assert calls == passes
+
+
+@pytest.mark.asyncio
+async def test_regenerating_another_notes_fields_uses_its_deck_and_returns_old_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chain_smart_fields()
+    open_note = TutorMockNote({"Word": "猫"}, note_id=1)
+    other = TutorMockNote(
+        {
+            "Word": "到底",
+            "Example": '<img src="old.png">',
+            "Processed": "",
+            "TTS": "",
+            "Image": "",
+            "Meaning": "",
+        },
+        note_id=42,
+    )
+    other.generated_card_ids = [5]
+    cards = {99: MockCard(id=99, did=1, note=open_note), 5: MockCard(id=5, did=7)}
+    monkeypatch.setattr(
+        target_module,
+        "mw",
+        fake_main_window(
+            SimpleNamespace(get_card=cards.__getitem__, get_note=lambda _id: other)
+        ),
+    )
+    monkeypatch.setattr("src.dag.get_fields", lambda _: other.fields())
+    monkeypatch.setattr(target_module, "is_capacity_remaining_or_legacy", lambda: True)
+    background: list[Callable[[], Any]] = []
+    monkeypatch.setattr(
+        target_module,
+        "run_async_in_background_with_sentry",
+        lambda run, _done, _fail, **_: background.append(run),
+    )
+    processed: list[tuple[object, int]] = []
+
+    async def process_note(note: object, *, deck_id: int, **_: object) -> bool:
+        processed.append((note, deck_id))
+        return True
+
+    service = TutorTargetService()
+    service.set_processor(cast(Any, SimpleNamespace(process_note=process_note)))
+
+    result = await service.regenerate_fields(
+        dto.parse_tutor_regenerate_fields(
+            {
+                "target": {"mode": "review", "cardId": 99},
+                "fieldNames": ["Example"],
+                "noteId": 42,
+            }
+        )
+    )
+    await background[0]()
+
+    # The old values are taken before anything regenerates, so the tutor can
+    # put the old image back.
+    assert result["previousValues"] == {
+        "Example": '<img src="old.png">',
+        "Processed": "",
+        "Image": "",
+        "TTS": "",
+    }
+    # That note, with the Smart Fields of its first card's deck.
+    assert processed == [(other, 7)]
+
+
+@pytest.mark.asyncio
+async def test_regenerating_another_note_reloads_an_editor_showing_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chain_smart_fields()
+    open_note = TutorMockNote({"Word": "猫"}, note_id=1)
+    fields = {
+        "Word": "到底",
+        "Example": "old",
+        "Processed": "",
+        "TTS": "",
+        "Image": "",
+        "Meaning": "",
+    }
+    other = TutorMockNote(fields, note_id=42)
+    other.generated_card_ids = [5]
+    # The Browser shows the same note through its own copy.
+    shown = TutorMockNote(dict(fields), note_id=42)
+    loads: list[int] = []
+    shown.load = lambda: loads.append(1)  # type: ignore[method-assign]
+    browser = FakeEditor(shown, EditorMode.BROWSER)
+    cards = {99: MockCard(id=99, did=1, note=open_note), 5: MockCard(id=5, did=7)}
+    main_window = fake_main_window(
+        SimpleNamespace(get_card=cards.__getitem__, get_note=lambda _id: other)
+    )
+    main_window.state = "deckBrowser"
+    monkeypatch.setattr(target_module, "mw", main_window)
+    monkeypatch.setattr("src.dag.get_fields", lambda _: other.fields())
+    monkeypatch.setattr(target_module, "is_capacity_remaining_or_legacy", lambda: True)
+    background: list[Callable[[], Any]] = []
+    monkeypatch.setattr(
+        target_module,
+        "run_async_in_background_with_sentry",
+        lambda run, _done, _fail, **_: background.append(run),
+    )
+
+    async def process_note(
+        _note: object, *, on_field_update: Callable[[], None], **_: object
+    ) -> bool:
+        on_field_update()
+        return True
+
+    service = TutorTargetService()
+    service.register_editor(cast(Editor, browser))
+    service.set_processor(cast(Any, SimpleNamespace(process_note=process_note)))
+
+    await service.regenerate_fields(
+        dto.parse_tutor_regenerate_fields(
+            {
+                "target": {"mode": "review", "cardId": 99},
+                "fieldNames": ["Example"],
+                "noteId": 42,
+            }
+        )
+    )
+    await background[0]()
+
+    # Left as it was, the Browser would save its old values over the new ones.
+    assert loads and browser.reloads == len(loads)
+
+
+def regeneration_setup(
+    monkeypatch: pytest.MonkeyPatch,
+    process_note: Callable[..., Any],
+    *,
+    capacity: bool = True,
+) -> tuple[TutorTargetService, TutorMockNote, list[tuple[Any, Any, Any]]]:
+    """A reviewed card on the chain of Smart Fields, whose background runs wait
+    in the returned list as (run, done, fail)."""
+    chain_smart_fields()
+    note = TutorMockNote(
+        {
+            "Word": "到底",
+            "Example": "例文",
+            "Processed": "例",
+            "TTS": "",
+            "Image": "",
+            "Meaning": "意味",
+        },
+        note_id=42,
+    )
+    review_window(monkeypatch, MockCard(id=99, did=7, note=note))
+    monkeypatch.setattr("src.dag.get_fields", lambda _: note.fields())
+    monkeypatch.setattr(
+        target_module, "is_capacity_remaining_or_legacy", lambda: capacity
+    )
+    monkeypatch.setattr(
+        target_module, "update_note", MagicMock(return_value=ImmediateCollectionOp())
+    )
+    background: list[tuple[Any, Any, Any]] = []
+    monkeypatch.setattr(
+        target_module,
+        "run_async_in_background_with_sentry",
+        lambda run, done, fail, **_: background.append((run, done, fail)),
+    )
+    monkeypatch.setattr(target_module, "tutor_journal", TutorJournal())
+    service = TutorTargetService()
+    service.set_processor(cast(Any, SimpleNamespace(process_note=process_note)))
+    return service, note, background
+
+
+REVIEW_TARGET: TutorTargetDto = {"mode": "review", "cardId": 99}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_regeneration_is_journaled_with_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def process_note(note: Any, **_: object) -> bool:
+        raise OutOfCreditsError()
+
+    service, _note, background = regeneration_setup(monkeypatch, process_note)
+    refreshes: list[str] = []
+    monkeypatch.setattr(
+        "src.generation_access.refresh_account_quietly",
+        lambda: refreshes.append("quiet"),
+    )
+    monkeypatch.setattr(
+        "src.generation_access.refresh_account_after_generation_rejected",
+        lambda: refreshes.append("opens Smart Notes"),
+    )
+
+    await service.regenerate_fields(
+        dto.parse_tutor_regenerate_fields(
+            {"target": REVIEW_TARGET, "fieldNames": ["Meaning"]}
+        )
+    )
+    run, _done, fail = background[0]
+    with pytest.raises(OutOfCreditsError) as failure:
+        await run()
+    fail(failure.value)
+
+    records = target_module.tutor_journal.history(limit=10, cursor=None)["records"]
+    assert [record["message"] for record in records] == [
+        {"type": "fields_failed", "fields": ["Meaning"], "code": "out_of_credits"}
+    ]
+    # The tutor's panel follows the account, refreshed without opening the
+    # main window as the editor does.
+    assert refreshes == ["quiet"]
+
+
+@pytest.mark.asyncio
+async def test_out_of_credits_is_said_rather_than_regenerating_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def process_note(*_: object, **__: object) -> bool:
+        return True
+
+    service, _note, background = regeneration_setup(
+        monkeypatch, process_note, capacity=False
+    )
+
+    with pytest.raises(OutOfCreditsError):
+        await service.regenerate_fields(
+            dto.parse_tutor_regenerate_fields(
+                {"target": REVIEW_TARGET, "fieldNames": ["Meaning"]}
+            )
+        )
+    # The edit itself is saved; only what reads the field is skipped.
+    result = await service.edit_field(
+        dto.parse_tutor_edit_field(
+            {
+                "target": REVIEW_TARGET,
+                "fieldName": "Word",
+                "oldText": "到底",
+                "newText": "到着",
+            }
+        )
+    )
+
+    assert result["value"] == "到着"
+    assert result["regenerating"] == []
+    assert result["regenerationSkipped"] == "out_of_credits"
+    assert background == []
+
+
+@pytest.mark.asyncio
+async def test_smart_fields_that_wont_run_arent_listed_as_regenerating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def process_note(*_: object, **__: object) -> bool:
+        return True
+
+    service, _note, _background = regeneration_setup(monkeypatch, process_note)
+    # Meaning only generates when asked.
+    meaning = next(
+        field
+        for field in smart_field_service.get_all_smart_fields()
+        if field.target_field_name == "Meaning"
+    )
+    smart_field_service.update_smart_field(replace(meaning, enabled=False))
+
+    result = await service.edit_field(
+        dto.parse_tutor_edit_field(
+            {
+                "target": REVIEW_TARGET,
+                "fieldName": "Word",
+                "oldText": "到底",
+                "newText": "到着",
+            }
+        )
+    )
+
+    assert "Meaning" not in result["regenerating"]
+    assert "Example" in result["regenerating"]
 
 
 @pytest.fixture
@@ -1107,3 +1505,143 @@ async def test_set_suspended_says_what_it_could_not_find(
         )
 
     assert suspended_card_types(suspend_collection, note) == []
+
+
+@pytest.mark.asyncio
+async def test_a_note_by_id_is_read_and_edited_in_the_collection(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "update_note",
+        lambda *, parent, note: ImmediateCollectionOp(lambda: col.update_note(note)),
+    )
+    note = reversed_note(col, 'la <b>casa</b> <img src="casa.png">')
+    other = reversed_note(col, "el perro")
+    service = TutorTargetService()
+
+    def field_tool(**payload: Any) -> dict[str, Any]:
+        return {"target": None, "fieldName": "Front", "noteId": note.id, **payload}
+
+    read = await service.get_field(dto.parse_tutor_get_field(field_tool()))
+    assert read == {"value": 'la <b>casa</b> <img src="casa.png">'}
+
+    # The whole current value as oldText replaces the whole field.
+    result = await service.edit_field(
+        dto.parse_tutor_edit_field(
+            field_tool(oldText=read["value"], newText="la casa grande")
+        )
+    )
+
+    assert result["previousValue"] == 'la <b>casa</b> <img src="casa.png">'
+    assert col.get_note(note.id)["Front"] == "la casa grande"
+    assert col.get_note(other.id)["Front"] == "el perro"
+
+    with pytest.raises(ValueError, match="No note with id 123456"):
+        await service.edit_field(
+            dto.parse_tutor_edit_field(
+                field_tool(noteId=123456, oldText="", newText="x")
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_create_note_refuses_a_duplicate_unless_allowed(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "add_note",
+        lambda *, parent, note, target_deck_id: ImmediateCollectionOp(
+            lambda: col.add_note(note, target_deck_id)
+        ),
+    )
+    existing = reversed_note(col, "<b>la casa</b>")
+    service = TutorTargetService()
+
+    def create(front: str, **options: Any) -> Any:
+        return service.add_note(
+            dto.parse_tutor_add_note(
+                {
+                    "noteType": "Basic (and reversed card)",
+                    "deck": "Default",
+                    "fields": {"Front": front, "Back": "house"},
+                    **options,
+                }
+            )
+        )
+
+    # Same note type and first field, as Anki's Add window flags it.
+    with pytest.raises(ValueError, match=rf"note {existing.id} \(la casa\)"):
+        await create("<b>la casa</b>")
+    assert col.note_count() == 1
+
+    await create("<b>la casa</b>", allowDuplicate=True)
+    await create("el perro")
+    assert col.note_count() == 3
+
+
+@pytest.mark.asyncio
+async def test_the_open_cards_note_by_id_goes_through_its_editor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    note = TutorMockNote({"Front": "Question", "Back": "Typed answer"}, note_id=42)
+    editor = FakeEditor(note, EditorMode.BROWSER)
+    # No get_note: a lookup in the collection would bypass the editor's buffer.
+    monkeypatch.setattr(
+        target_module, "mw", fake_main_window(SimpleNamespace(decks=FakeDecks()))
+    )
+    monkeypatch.setattr(
+        target_module, "update_note", MagicMock(return_value=ImmediateCollectionOp())
+    )
+    bus = MagicMock()
+    monkeypatch.setattr(target_module, "event_bus", bus)
+    service = TutorTargetService()
+    service.register_editor(cast(Editor, editor))
+    service.activate_editor(cast(Editor, editor))
+    handle = bus.publish.call_args.args[0].payload["target"]["handle"]
+
+    result = await service.edit_field(
+        dto.parse_tutor_edit_field(
+            {
+                "target": handle,
+                "fieldName": "Back",
+                "oldText": "Typed",
+                "newText": "Fixed",
+                "noteId": 42,
+            }
+        )
+    )
+
+    assert result["value"] == "Fixed answer"
+    assert note["Back"] == "Fixed answer"
+    assert editor.reloads == 1
+
+
+@pytest.mark.asyncio
+async def test_create_deck_makes_a_new_deck_and_its_parents_only(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "add_deck",
+        lambda *, parent, name: ImmediateCollectionOp(
+            lambda: col.decks.add_normal_deck_with_name(name)
+        ),
+    )
+    service = TutorTargetService()
+
+    result = await service.create_deck("Japanese::Verbs")
+
+    assert result == {
+        "name": "Japanese::Verbs",
+        "deckId": col.decks.id_for_name("Japanese::Verbs"),
+    }
+    assert col.decks.id_for_name("Japanese") is not None
+
+    # Matched as create_note matches deck names, ignoring case.
+    with pytest.raises(ValueError, match="Deck Japanese::Verbs already exists"):
+        await service.create_deck("japanese::verbs")

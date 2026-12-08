@@ -165,6 +165,19 @@ YOMITAN_GLOSSARY = (
         ("word [sound:hypertts-a1b2.mp3]", False, "Meaning: word"),
         ("[sound:hypertts-a1b2.mp3]", True, None),
         (" [sound:hypertts-a1b2.mp3] ", False, None),
+        # Ruby furigana becomes Anki's bracket syntax rather than running the
+        # reading into the text ("親しん友").
+        (
+            "トムと<ruby>親<rt>しん</rt></ruby>友だ",
+            True,
+            "Meaning: トムと 親[しん]友だ",
+        ),
+        ("<ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby>", True, "Meaning: 漢[かん]"),
+        (
+            "<ruby><rb>親</rb><rt>しん</rt><rb>友</rb><rt>ゆう</rt></ruby>",
+            True,
+            "Meaning: 親[しん] 友[ゆう]",
+        ),
     ],
 )
 def test_interpolate_prompt_strips_field_html(field, strip_html, expected, monkeypatch):

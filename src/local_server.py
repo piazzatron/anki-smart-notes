@@ -40,6 +40,8 @@ from . import env
 from .api_client import (
     NETWORK_ERROR_MESSAGE,
     NETWORK_ERRORS,
+    OUT_OF_CREDITS_CODE,
+    UNREACHABLE_CODE,
     OutOfCreditsError,
     UserDisplayableError,
     api,
@@ -688,7 +690,9 @@ class LocalServer:
             return web.json_response({"ok": False, "error": str(e)}, status=400)
         except UserDisplayableError as e:
             logger.info(f"Web command rejected: {command} (HTTP {e.status}): {e}")
-            return web.json_response({"ok": False, "error": str(e)}, status=e.status)
+            return web.json_response(
+                {"ok": False, "error": str(e), "code": e.code}, status=e.status
+            )
         except OutOfCreditsError:
             # Expected: refresh the account so the UI shows the plan screen.
             # Imported here: generation_access imports web_app, which imports
@@ -696,20 +700,34 @@ class LocalServer:
             from . import generation_access
 
             logger.info(f"Web command rejected: {command}: out of credits")
+            # The tutor shows the block in its own window, so only its account
+            # state needs refreshing; elsewhere the main window opens on it.
+            refresh = (
+                generation_access.refresh_account_quietly
+                if command.startswith("tutor.")
+                else generation_access.refresh_account_after_generation_rejected
+            )
             await asyncio.get_running_loop().run_in_executor(
-                None,
-                lambda: _run_on_main_sync(
-                    generation_access.refresh_account_after_generation_rejected
-                ),
+                None, lambda: _run_on_main_sync(refresh)
             )
             return web.json_response(
-                {"ok": False, "error": OUT_OF_CREDITS_MESSAGE}, status=402
+                {
+                    "ok": False,
+                    "error": OUT_OF_CREDITS_MESSAGE,
+                    "code": OUT_OF_CREDITS_CODE,
+                },
+                status=402,
             )
         except NETWORK_ERRORS as e:
             # The user's connection, not a bug: show it, don't report it.
             logger.info(f"Web command couldn't reach the server: {command}: {e!r}")
             return web.json_response(
-                {"ok": False, "error": NETWORK_ERROR_MESSAGE}, status=503
+                {
+                    "ok": False,
+                    "error": NETWORK_ERROR_MESSAGE,
+                    "code": UNREACHABLE_CODE,
+                },
+                status=503,
             )
         except Exception as e:
             logger.exception(f"Web command failed: {command}")
@@ -1006,6 +1024,10 @@ async def _run_tutor_update_field(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+async def _run_tutor_edit_field(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.edit_field(dto.parse_tutor_edit_field(payload))
+
+
 async def _run_tutor_regenerate_fields(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
@@ -1026,6 +1048,10 @@ async def _run_tutor_add_note(payload: dict[str, Any]) -> dict[str, Any]:
 
 async def _run_tutor_list_decks(_payload: dict[str, Any]) -> dict[str, Any]:
     return await tutor_target_service.list_decks()
+
+
+async def _run_tutor_create_deck(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.create_deck(str(payload["name"]))
 
 
 def _run_tutor_append(payload: dict[str, Any]) -> dto.TutorRecordDto:
@@ -1189,10 +1215,12 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.generateMedia": _run_tutor_generate_media,
     "tutor.getField": _run_tutor_get_field,
     "tutor.updateField": _run_tutor_update_field,
+    "tutor.editField": _run_tutor_edit_field,
     "tutor.regenerateFields": _run_tutor_regenerate_fields,
     "tutor.setSuspended": _run_tutor_set_suspended,
     "tutor.addNote": _run_tutor_add_note,
     "tutor.listDecks": _run_tutor_list_decks,
+    "tutor.createDeck": _run_tutor_create_deck,
     "tutor.append": _run_tutor_append,
     "tutor.offerWebSearchNote": _run_tutor_offer_web_search_note,
     "tutor.addPrompt": _run_add_tutor_prompt,
