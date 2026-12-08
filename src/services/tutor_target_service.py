@@ -38,7 +38,6 @@ from ..app_state import is_capacity_remaining_or_legacy
 from ..config import config
 from ..constants import GLOBAL_DECK_ID
 from ..dag import generate_fields_dag
-from ..decks import deck_name_to_id_map
 from ..event_bus import ActiveTargetChanged, event_bus
 from ..logger import logger
 from ..sentry import run_async_in_background_with_sentry
@@ -477,25 +476,7 @@ class TutorTargetService:
                         f"Valid note types: {valid}"
                     )
 
-                decks: dict[str, DeckId] = {
-                    name: deck_id
-                    for name, deck_id in deck_name_to_id_map().items()
-                    if deck_id != GLOBAL_DECK_ID
-                }
-                decks.update(
-                    {
-                        item.name: DeckId(item.id)
-                        for item in mw.col.decks.all_names_and_ids(
-                            skip_empty_default=False
-                        )
-                    }
-                )
-                deck_id = decks.get(request.deck)
-                if deck_id is None:
-                    raise ValueError(
-                        f"Unknown deck: {request.deck}. "
-                        f"Valid decks: {', '.join(sorted(decks))}"
-                    )
+                deck_id = _resolve_deck(request.deck)
 
                 note = mw.col.new_note(note_type)
                 valid_fields = list(note.keys())
@@ -529,6 +510,14 @@ class TutorTargetService:
                 _fail(loop, result, error)
 
         self._run_on_main(loop, result, start)
+        return await result
+
+    async def list_decks(self) -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._run_on_main(
+            loop, result, lambda: _finish(loop, result, {"decks": _deck_names()})
+        )
         return await result
 
     async def regenerate_fields(
@@ -881,6 +870,36 @@ def _reactivate_after_progress(window: QWidget | None) -> None:
         lambda: None if sip.isdeleted(window) else window.activateWindow(),
         False,
     )
+
+
+def _deck_names() -> list[str]:
+    """Every deck's full name (`Parent::Child`), sorted."""
+    if not mw or not mw.col:
+        raise RuntimeError("Anki collection is unavailable")
+    return sorted(
+        item.name for item in mw.col.decks.all_names_and_ids(skip_empty_default=False)
+    )
+
+
+def _resolve_deck(name: str) -> DeckId:
+    """The deck the tutor names: its full name, or the last part of one when
+    only one deck ends that way. Anything else is refused, so a short or
+    misspelled name never lands a card in the wrong deck or a new one."""
+    assert mw and mw.col
+    decks = mw.col.decks.all_names_and_ids(skip_empty_default=False)
+    wanted = name.strip().casefold()
+    exact = [item for item in decks if item.name.casefold() == wanted]
+    matches = exact or [
+        item for item in decks if item.name.split("::")[-1].casefold() == wanted
+    ]
+    if len(matches) == 1:
+        return DeckId(matches[0].id)
+    if matches:
+        raise ValueError(
+            f"Ambiguous deck: {name} could be "
+            f"{', '.join(sorted(item.name for item in matches))}. Use the full name."
+        )
+    raise ValueError(f"Unknown deck: {name}. Valid decks: {', '.join(_deck_names())}")
 
 
 def _deck_name(deck_id: int | None) -> str | None:

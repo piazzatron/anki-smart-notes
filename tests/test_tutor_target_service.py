@@ -19,6 +19,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 from __future__ import annotations
 
+import re
 import shutil
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, cast
@@ -757,7 +758,6 @@ async def test_add_note_returns_the_generated_card_ids(
         new_note=lambda _model: note,
     )
     monkeypatch.setattr(target_module, "mw", fake_main_window(collection))
-    monkeypatch.setattr(target_module, "deck_name_to_id_map", lambda: {"Study": 7})
 
     def mark_added() -> None:
         note.id = 101
@@ -784,6 +784,82 @@ async def test_add_note_returns_the_generated_card_ids(
     assert note["Back"] == "Answer"
     assert note.tags == ["tutor-created"]
     assert result == {"noteId": 101, "cardIds": [201, 202], "cardCount": 2}
+
+
+class SubDecks(FakeDecks):
+    def all_names_and_ids(
+        self, skip_empty_default: bool = False
+    ) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(name="Default", id=1),
+            SimpleNamespace(name="Japanese", id=2),
+            SimpleNamespace(name="Japanese::Vocab", id=3),
+            SimpleNamespace(name="Japanese::Grammar", id=4),
+            SimpleNamespace(name="Spanish::Vocab", id=5),
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("deck", "deck_id", "error"),
+    [
+        ("Japanese::Vocab", 3, None),
+        ("japanese::vocab", 3, None),
+        ("Japanese", 2, None),
+        # A short name that only one deck ends with is that deck.
+        ("Grammar", 4, None),
+        # Two decks end in Vocab, so the short name is refused, not guessed.
+        (
+            "Vocab",
+            None,
+            "Ambiguous deck: Vocab could be Japanese::Vocab, Spanish::Vocab",
+        ),
+        # A deck that doesn't exist is refused rather than created.
+        ("Kanji", None, "Unknown deck: Kanji. Valid decks: Default, Japanese, "),
+    ],
+)
+async def test_add_note_resolves_subdecks_by_full_or_unique_short_name(
+    monkeypatch: pytest.MonkeyPatch, deck: str, deck_id: int | None, error: str | None
+) -> None:
+    note = TutorMockNote({"Front": ""}, note_id=0)
+    collection = SimpleNamespace(
+        decks=SubDecks(),
+        models=SimpleNamespace(by_name=lambda name: {"id": 1, "name": name}),
+        new_note=lambda _model: note,
+    )
+    monkeypatch.setattr(target_module, "mw", fake_main_window(collection))
+    add_note = MagicMock(return_value=ImmediateCollectionOp(lambda: None))
+    monkeypatch.setattr(target_module, "add_note", add_note)
+
+    request = dto.parse_tutor_add_note(
+        {"noteType": "Basic", "deck": deck, "fields": {"Front": "犬"}}
+    )
+    if error is None:
+        await TutorTargetService().add_note(request)
+        assert add_note.call_args.kwargs["target_deck_id"] == deck_id
+    else:
+        with pytest.raises(ValueError, match=re.escape(error)):
+            await TutorTargetService().add_note(request)
+        add_note.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_list_decks_gives_full_subdeck_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        target_module, "mw", fake_main_window(SimpleNamespace(decks=SubDecks()))
+    )
+
+    assert await TutorTargetService().list_decks() == {
+        "decks": [
+            "Default",
+            "Japanese",
+            "Japanese::Grammar",
+            "Japanese::Vocab",
+            "Spanish::Vocab",
+        ]
+    }
 
 
 @pytest.mark.parametrize(

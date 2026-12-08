@@ -991,6 +991,10 @@ async def _run_tutor_add_note(payload: dict[str, Any]) -> dict[str, Any]:
     return await tutor_target_service.add_note(dto.parse_tutor_add_note(payload))
 
 
+async def _run_tutor_list_decks(_payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.list_decks()
+
+
 def _run_tutor_append(payload: dict[str, Any]) -> dto.TutorRecordDto:
     append = dto.parse_tutor_append(payload)
     return tutor_target_service.journal(append["sessionId"], append["message"])
@@ -1155,6 +1159,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.regenerateFields": _run_tutor_regenerate_fields,
     "tutor.setSuspended": _run_tutor_set_suspended,
     "tutor.addNote": _run_tutor_add_note,
+    "tutor.listDecks": _run_tutor_list_decks,
     "tutor.append": _run_tutor_append,
     "tutor.offerWebSearchNote": _run_tutor_offer_web_search_note,
     "tutor.addPrompt": _run_add_tutor_prompt,
