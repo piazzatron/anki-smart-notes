@@ -279,6 +279,7 @@ class RandomTestCardPayload(TypedDict):
 
 class _NoteSearchOptions(TypedDict, total=False):
     limit: int
+    offset: int
 
 
 class NoteSearchPayload(_NoteSearchOptions):
@@ -333,6 +334,7 @@ class BrowserFieldTarget:
 class NoteSearchRequest:
     query: str
     limit: int
+    offset: int
 
 
 @dataclass(frozen=True)

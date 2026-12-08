@@ -1050,7 +1050,7 @@ async def _post_command(command: str, payload: dict[str, Any]):
 
 
 @pytest.mark.asyncio
-async def test_notes_search_returns_a_random_sample(real_collection):
+async def test_notes_search_pages_through_matches_in_order(real_collection):
     col = real_collection
     basic = col.models.by_name("Basic")
     for i in range(60):
@@ -1061,31 +1061,32 @@ async def test_notes_search_returns_a_random_sample(real_collection):
     cloze = col.new_note(col.models.by_name("Cloze"))
     cloze["Text"] = "{{c1::cat}}"
     col.add_note(cloze, col.decks.id("Default"))
+    query = f"mid:{basic['id']}"
 
     # 50 when the caller doesn't say, and as many as it asks for when it does.
-    status, body = await _post_command("notes.search", {"query": f"mid:{basic['id']}"})
+    status, body = await _post_command("notes.search", {"query": query})
     assert status == 200
     assert len(body["result"]["notes"]) == 50
-    _, body = await _post_command(
-        "notes.search", {"query": f"mid:{basic['id']}", "limit": 1000}
-    )
+    _, body = await _post_command("notes.search", {"query": query, "limit": 1000})
     result = body["result"]
     assert result["total"] == 60
-    assert len({note["id"] for note in result["notes"]}) == 60
+    every = [note["id"] for note in result["notes"]]
+    assert len(set(every)) == 60
     note = result["notes"][0]
     assert note["noteTypeId"] == basic["id"]
     assert set(note["fields"]) == {"Front", "Back"}
     assert note["fields"]["Front"].startswith("word ")
     assert note["tags"] == ["vocab"]
 
-    # A random sample, not Anki's first notes every time.
-    seen = set()
-    for _ in range(5):
+    # Pages of 25 add up to every match exactly once, in the same order.
+    pages = []
+    for offset in (0, 25, 50):
         _, body = await _post_command(
-            "notes.search", {"query": f"mid:{basic['id']}", "limit": 5}
+            "notes.search", {"query": query, "limit": 25, "offset": offset}
         )
-        seen |= {note["id"] for note in body["result"]["notes"]}
-    assert len(seen) > 5
+        assert body["result"]["total"] == 60
+        pages += [note["id"] for note in body["result"]["notes"]]
+    assert pages == every
 
 
 @pytest.mark.asyncio

@@ -101,8 +101,8 @@ from .models import (
 if TYPE_CHECKING:
     from ...review_claim import ReviewClaimStep
 
-# notes.search returns whole notes, fields and all: 50 is plenty to sample a note type
-# for analysis when the caller doesn't say how many it wants. The cap keeps one request
+# notes.search returns whole notes, fields and all: 50 is plenty for one page when
+# the caller doesn't say how many it wants. The cap keeps one request
 # from loading a whole collection on Anki's main thread.
 DEFAULT_NOTE_SEARCH_LIMIT = 50
 MAX_NOTE_SEARCH_LIMIT = 1000
@@ -258,6 +258,7 @@ def parse_note_search(payload: dict[str, Any]) -> NoteSearchRequest:
     return NoteSearchRequest(
         query=raw["query"],
         limit=min(raw.get("limit", DEFAULT_NOTE_SEARCH_LIMIT), MAX_NOTE_SEARCH_LIMIT),
+        offset=raw.get("offset", 0),
     )
 
 

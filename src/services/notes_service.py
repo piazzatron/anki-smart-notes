@@ -24,7 +24,6 @@ The web app reads them to send to the Smart Notes server for analysis (card anal
 ANK-679), so the add-on exposes the data and leaves interpreting it to the web app.
 """
 
-import random
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -75,22 +74,22 @@ def field_fill_counts(note_type_id: int, field_name: str) -> dict[str, int]:
     }
 
 
-def search_notes(query: str, limit: int) -> NoteSearchResult:
-    """A random sample of up to `limit` notes matching an Anki search, and how many
-    match. Random rather than Anki's order, since a deck's first notes are often
-    unrepresentative of the rest. Main thread only."""
+def search_notes(query: str, limit: int, offset: int = 0) -> NoteSearchResult:
+    """Up to `limit` notes matching an Anki search, starting at `offset`, in the
+    Browser's sort order so a caller can page through them, and how many match.
+    Main thread only."""
     if not mw or not mw.col:
         raise ValueError("Anki collection is not available")
 
     col = mw.col
     try:
-        note_ids = col.find_notes(query)
+        note_ids = col.find_notes(query, order=True)
     except SearchError as error:
         raise ValueError(str(error)) from error
 
-    sample = random.sample(list(note_ids), min(limit, len(note_ids)))
     return NoteSearchResult(
-        total=len(note_ids), notes=[col.get_note(note_id) for note_id in sample]
+        total=len(note_ids),
+        notes=[col.get_note(note_id) for note_id in note_ids[offset : offset + limit]],
     )
 
 

@@ -854,7 +854,9 @@ def _run_random_test_card(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _run_search_notes(payload: dict[str, Any]) -> dto.NoteSearchResultDto:
     request = dto.parse_note_search(payload)
-    return dto.build_note_search_result(search_notes(request.query, request.limit))
+    return dto.build_note_search_result(
+        search_notes(request.query, request.limit, request.offset)
+    )
 
 
 def _run_describe_note_types(
