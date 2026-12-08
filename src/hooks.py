@@ -53,6 +53,7 @@ from .generation_events import (
     watch_editor,
 )
 from .local_server import (
+    announce_addon_update,
     ensure_local_server_started,
     no_smart_fields_url,
     stop_local_server,
@@ -706,6 +707,8 @@ def on_addon_manager_will_install_addon(_: Any, package: str) -> None:
     if not _is_current_addon_package(package):
         return
 
+    # Open windows lose the local server next and stay open until Anki restarts.
+    announce_addon_update()
     _cleanup_before_addon_files_change()
 
 

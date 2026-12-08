@@ -120,11 +120,15 @@ def test_addon_install_hook_cleans_up_current_addon(
         "_cleanup_before_addon_files_change",
         lambda: calls.append("cleanup"),
     )
+    monkeypatch.setattr(
+        hooks, "announce_addon_update", lambda: calls.append("announce")
+    )
 
     hooks.on_addon_manager_will_install_addon(object(), "other-addon")
     hooks.on_addon_manager_will_install_addon(object(), current_package)
 
-    assert calls == ["cleanup"]
+    # Open windows hear of the update while the server still runs.
+    assert calls == ["announce", "cleanup"]
 
 
 def test_addon_delete_hook_cleans_up_current_addon(
@@ -137,6 +141,9 @@ def test_addon_delete_hook_cleans_up_current_addon(
         hooks,
         "_cleanup_before_addon_files_change",
         lambda: calls.append("cleanup"),
+    )
+    monkeypatch.setattr(
+        hooks, "announce_addon_update", lambda: calls.append("announce")
     )
 
     hooks.on_addons_dialog_will_delete_addons(object(), ["first", current_package])

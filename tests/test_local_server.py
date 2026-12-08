@@ -1171,6 +1171,45 @@ def test_server_falls_back_to_the_next_port_when_the_first_is_taken(monkeypatch)
         taken.close()
 
 
+def test_open_windows_hear_of_an_addon_update_before_the_server_stops(monkeypatch):
+    import http.client
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setattr(src.local_server, "LOCAL_SERVER_PORTS", (port,))
+    monkeypatch.setattr(
+        src.local_server.LocalServer, "_send_state", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        src.local_server.tutor_target_service, "current_target_event", {}
+    )
+
+    # Another test's selection would otherwise be replayed on connect.
+    src.local_server.event_bus.clear_browser_selection()
+
+    server = _make_server()
+    server.start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request("GET", f"/api/events?token={server.session_token}")
+        stream = connection.getresponse()
+
+        def next_event() -> str:
+            while not (line := stream.readline()).startswith(b"event:"):
+                pass
+            return line.decode()
+
+        # The stream is open once its first event arrives.
+        assert next_event() == "event: anki.activeTargetChanged\n"
+        server.announce_addon_update()
+
+        assert next_event() == "event: anki.addonUpdated\n"
+    finally:
+        server.stop()
+
+
 @pytest.mark.asyncio
 async def test_bind_failure_reports_who_holds_each_port_on_windows(monkeypatch):
     netstat = (

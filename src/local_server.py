@@ -141,6 +141,13 @@ def stop_local_server() -> None:
     _local_server = None
 
 
+def announce_addon_update() -> None:
+    """Tells each open Smart Notes window that Anki is installing an update to
+    this add-on, so it can ask for a restart before the server stops for it."""
+    if _local_server is not None:
+        _local_server.announce_addon_update()
+
+
 def web_app_url(screen: Optional[str] = None) -> str:
     """The main window's URL, on a named screen when one is asked for."""
     # Dev builds load the Vite dev server for HMR (`cli/sn up web`), unless told to
@@ -265,6 +272,8 @@ class LocalServer:
         self.port: Optional[int] = None
         # The newest main window's load, for its never-loaded report.
         self.window_load: Optional[WindowLoad] = None
+        # Each open window's event stream.
+        self._streams: set[web.StreamResponse] = set()
 
     def watch_window_load(self) -> WindowLoad:
         """Start recording a newly opened window's page load."""
@@ -277,6 +286,25 @@ class LocalServer:
         # The webview URL needs the bound port, so wait for the bind (it
         # takes milliseconds) before callers can open the window.
         self._bound.wait(timeout=5)
+
+    def announce_addon_update(self) -> None:
+        if self._loop is None:
+            return
+
+        async def announce() -> None:
+            await asyncio.gather(
+                *(
+                    stream.write(_sse_event("anki.addonUpdated", {}))
+                    for stream in list(self._streams)
+                ),
+                return_exceptions=True,
+            )
+
+        # Runs on Anki's installer thread: wait briefly, then let the install go on.
+        try:
+            asyncio.run_coroutine_threadsafe(announce(), self._loop).result(timeout=1)
+        except concurrent.futures.TimeoutError:
+            logger.warning("Timed out telling open windows about the add-on update")
 
     def stop(self) -> None:
         if self._loop and self._runner:
@@ -571,6 +599,7 @@ class LocalServer:
             }
         )
         await response.prepare(request)
+        self._streams.add(response)
         if self.window_load:
             self.window_load.connected = True
         web_loader.loading_finished("loaded")
@@ -613,6 +642,7 @@ class LocalServer:
             pass  # Client disconnected
         finally:
             event_bus.unsubscribe(queue)
+            self._streams.discard(response)
         return response
 
     async def _send_state(self, response: web.StreamResponse) -> None:
