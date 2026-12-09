@@ -31,21 +31,24 @@ LINK_ID = "smartnotes-tutor"
 
 
 def install_tutor_toolbar_link(on_click: Callable[[], None]) -> None:
-    """Puts a "Tutor" link after Sync in Anki's top bar, which shows on every
-    screen, review included."""
+    """Puts a "Tutor" link just before Sync in Anki's top bar, which shows on
+    every screen, review included."""
 
     def add_link(links: list[str], toolbar: Toolbar) -> None:
         # Tutor Settings can take it out of the bar.
         if not config.tutor_in_toolbar:
             return
-        links.append(
+        # Sync stays at the far right.
+        sync = next((i for i, link in enumerate(links) if 'id="sync"' in link), None)
+        links.insert(
+            len(links) if sync is None else sync,
             toolbar.create_link(
                 "smartNotesTutor",
                 "Tutor",
                 on_click,
                 tip="Open the Smart Notes Tutor",
                 id=LINK_ID,
-            )
+            ),
         )
 
     def add_style(web_content: WebContent, context: Optional[Any]) -> None:
