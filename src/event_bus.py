@@ -22,7 +22,7 @@ import functools
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Optional, TypeVar, Union
+from typing import Any, TypeVar, Union
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,15 @@ class StateInvalidated:
 @dataclass(frozen=True)
 class BrowserSelectionChanged:
     """Ephemeral event with a wire-ready payload (see dto.py)."""
+
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ReviewerCardChanged:
+    """The card the reviewer is showing, in the selection payload's shape, or
+    none once review ends. Replayed to new connections like the selection, so a
+    screen opened mid-review can test against the card under review."""
 
     payload: dict[str, Any]
 
@@ -92,6 +101,7 @@ class NewSmartFieldRequested:
 WebEvent = Union[
     StateInvalidated,
     BrowserSelectionChanged,
+    ReviewerCardChanged,
     UpgradeRequested,
     ActiveTargetChanged,
     ScreenRequested,
@@ -112,7 +122,8 @@ class EventBus:
         self._subscribers: list[
             tuple[asyncio.AbstractEventLoop, asyncio.Queue[WebEvent]]
         ] = []
-        self._latest_browser_selection: Optional[BrowserSelectionChanged] = None
+        # The newest of each kind, replayed to every new subscriber.
+        self._retained: dict[type, WebEvent] = {}
         self._for_next_subscriber: list[WebEvent] = []
 
     def subscribe(
@@ -120,11 +131,7 @@ class EventBus:
     ) -> None:
         with self._lock:
             self._subscribers.append((loop, queue))
-            if self._latest_browser_selection is not None:
-                loop.call_soon_threadsafe(
-                    queue.put_nowait, self._latest_browser_selection
-                )
-            for event in self._for_next_subscriber:
+            for event in [*self._retained.values(), *self._for_next_subscriber]:
                 loop.call_soon_threadsafe(queue.put_nowait, event)
             self._for_next_subscriber = []
 
@@ -136,8 +143,8 @@ class EventBus:
 
     def publish(self, event: WebEvent) -> None:
         with self._lock:
-            if isinstance(event, BrowserSelectionChanged):
-                self._latest_browser_selection = event
+            if isinstance(event, (BrowserSelectionChanged, ReviewerCardChanged)):
+                self._retained[type(event)] = event
             subscribers = list(self._subscribers)
         for loop, queue in subscribers:
             loop.call_soon_threadsafe(queue.put_nowait, event)
@@ -148,9 +155,9 @@ class EventBus:
         with self._lock:
             self._for_next_subscriber.append(event)
 
-    def clear_browser_selection(self) -> None:
+    def clear_retained(self) -> None:
         with self._lock:
-            self._latest_browser_selection = None
+            self._retained = {}
 
 
 event_bus = EventBus()

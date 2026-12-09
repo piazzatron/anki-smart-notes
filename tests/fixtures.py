@@ -139,6 +139,9 @@ class MockCard:
     def note(self) -> MockNote:
         return self._note
 
+    def current_deck_id(self) -> int:
+        return self.did
+
     def question(self) -> str:
         return self._question
 

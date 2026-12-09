@@ -55,6 +55,7 @@ from .event_bus import (
     BrowserSelectionChanged,
     FeedbackRequested,
     NewSmartFieldRequested,
+    ReviewerCardChanged,
     ScreenRequested,
     StateInvalidated,
     TutorJournalCleared,
@@ -240,6 +241,8 @@ def _web_event(event: WebEvent) -> bytes:
     snapshot instead."""
     if isinstance(event, BrowserSelectionChanged):
         return _sse_event("anki.browserSelectionChanged", event.payload)
+    if isinstance(event, ReviewerCardChanged):
+        return _sse_event("anki.reviewerCardChanged", event.payload)
     if isinstance(event, ActiveTargetChanged):
         return _sse_event("anki.activeTargetChanged", event.payload)
     if isinstance(event, ScreenRequested):

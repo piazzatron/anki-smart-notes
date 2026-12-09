@@ -33,6 +33,7 @@ from src.app_state import AppStateManager, get_plan_conditions
 from src.event_bus import (
     BrowserSelectionChanged,
     EventBus,
+    ReviewerCardChanged,
     StateInvalidated,
     UpgradeRequested,
     event_bus,
@@ -155,10 +156,51 @@ async def test_event_bus_replays_latest_browser_selection_to_new_subscribers():
 
 
 @pytest.mark.asyncio
+async def test_the_card_under_review_is_replayed_until_review_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.web import hook_adapters
+
+    bus = EventBus()
+    monkeypatch.setattr(hook_adapters, "event_bus", bus)
+    monkeypatch.setattr(hook_adapters, "tutor_target_service", MagicMock())
+    card = MockCard(id=42, did=DECK_ID, note=MockNote({"Front": "割と"}, note_id=7))
+
+    async def replayed() -> list[Any]:
+        queue: asyncio.Queue = asyncio.Queue()
+        bus.subscribe(asyncio.get_running_loop(), queue)
+        await asyncio.sleep(0)
+        events = []
+        while not queue.empty():
+            events.append(queue.get_nowait())
+        bus.unsubscribe(queue)
+        return events
+
+    # A screen opened mid-review learns which card is under review.
+    hook_adapters.on_reviewer_did_show_question(cast(Any, card))
+    assert await replayed() == [
+        ReviewerCardChanged(
+            {
+                "note": {
+                    "cardId": 42,
+                    "id": 7,
+                    "noteTypeId": NOTE_TYPE_ID,
+                    "deckId": DECK_ID,
+                    "fields": {"Front": "割と"},
+                }
+            }
+        )
+    ]
+
+    hook_adapters.on_state_did_change("deckBrowser", "review")
+    assert await replayed() == [ReviewerCardChanged({"note": None, "count": 0})]
+
+
+@pytest.mark.asyncio
 async def test_event_bus_can_clear_replayed_browser_selection():
     bus = EventBus()
     bus.publish(BrowserSelectionChanged({"note": {"cardId": 42}}))
-    bus.clear_browser_selection()
+    bus.clear_retained()
     queue: asyncio.Queue = asyncio.Queue()
 
     bus.subscribe(asyncio.get_running_loop(), queue)

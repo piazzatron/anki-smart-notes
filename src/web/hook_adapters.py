@@ -33,6 +33,7 @@ from aqt.qt import QApplication, Qt, QTimer, QWidget
 from ..decks import rebuild_deck_cache
 from ..event_bus import (
     BrowserSelectionChanged,
+    ReviewerCardChanged,
     StateInvalidated,
     event_bus,
 )
@@ -75,6 +76,11 @@ def on_reviewer_did_answer_card(_reviewer: object, card: Card, ease: int) -> Non
 
 
 def on_reviewer_did_show_question(card: Card) -> None:
+    event_bus.publish(
+        ReviewerCardChanged(
+            dto.build_selection_changed(card.note(), card.id, card.current_deck_id())
+        )
+    )
     _on_reviewer_card_changed(card, new_encounter=True)
 
 
@@ -92,6 +98,7 @@ def _on_reviewer_card_changed(card: Card, *, new_encounter: bool) -> None:
 
 def on_state_did_change(new_state: MainWindowState, old_state: MainWindowState) -> None:
     if old_state == "review" and new_state != "review":
+        event_bus.publish(ReviewerCardChanged({"note": None, "count": 0}))
         tutor_target_service.on_reviewer_closed()
 
 

@@ -1187,7 +1187,7 @@ def test_open_windows_hear_of_an_addon_update_before_the_server_stops(monkeypatc
     )
 
     # Another test's selection would otherwise be replayed on connect.
-    src.local_server.event_bus.clear_browser_selection()
+    src.local_server.event_bus.clear_retained()
 
     server = _make_server()
     server.start()

@@ -669,7 +669,7 @@ def add_deck_option(
 
 @with_sentry
 def cleanup() -> None:
-    event_bus.clear_browser_selection()
+    event_bus.clear_retained()
     # The journal is in memory and must not carry one profile's chats into the next.
     tutor_journal.clear()
     # Remembered for the next start, which opens the tutor again only if it
