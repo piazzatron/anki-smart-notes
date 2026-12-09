@@ -35,6 +35,9 @@ from .web_app_dialog import SmartNotesWebView
 
 TITLE = "Smart Notes Tutor"
 DOCKED_WIDTH = 420
+# Below this Anki's own screens clip: its top bar (with our Tutor link) and the
+# deck list's columns.
+MIN_MAIN_WIDTH = 560
 PREFERRED_WINDOW_WIDTH = 460
 PREFERRED_WINDOW_HEIGHT = 720
 MAX_SCREEN_USAGE_RATIO = 0.9
@@ -136,9 +139,29 @@ class TutorWindow(QObject):
         # No Qt title bar: the tutor's own header has the close button.
         dock.setTitleBarWidget(QWidget(dock))
         dock.closed.connect(self._on_closed)
+        self._widen_main_for_dock()
         self._main.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
         self._main.resizeDocks([dock], [DOCKED_WIDTH], Qt.Orientation.Horizontal)
         return dock
+
+    def _widen_main_for_dock(self) -> None:
+        """Widens Anki's window, as far as its screen allows, so the dock leaves
+        Anki's own screens at least MIN_MAIN_WIDTH."""
+        main = self._main
+        central = main.centralWidget()
+        screen = main.screen()
+        if main.isMaximized() or main.isFullScreen() or not central or not screen:
+            return
+        extra = MIN_MAIN_WIDTH + DOCKED_WIDTH - central.width()
+        if extra <= 0:
+            return
+
+        available = screen.availableGeometry()
+        frame = main.frameGeometry()
+        width = min(frame.width() + extra, available.width())
+        main.resize(main.width() + width - frame.width(), main.height())
+        # Grow leftwards when growing rightwards would run off the screen.
+        main.move(min(frame.x(), available.right() + 1 - width), frame.y())
 
     def _new_window(self) -> _TutorWindow:
         window = _TutorWindow()
