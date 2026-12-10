@@ -70,6 +70,7 @@ from .review_claim import get_review_claim_state, send_review_claim
 from .sentry import sentry
 from .services import auth_service, settings_service
 from .services.notes_service import (
+    deck_card_counts,
     describe_note_types,
     field_fill_counts,
     search_notes,
@@ -941,6 +942,11 @@ def _run_search_notes(payload: dict[str, Any]) -> dto.NoteSearchResultDto:
     )
 
 
+def _run_deck_card_counts(payload: dict[str, Any]) -> dict[str, dict[str, int]]:
+    counts = deck_card_counts(int(payload["noteTypeId"]))
+    return {"counts": {str(deck_id): count for deck_id, count in counts.items()}}
+
+
 def _run_describe_note_types(
     payload: dict[str, Any],
 ) -> dto.NoteTypesDescribeResultDto:
@@ -1257,6 +1263,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "notes.randomTestCard": _run_random_test_card,
     "notes.search": _run_search_notes,
     "noteTypes.describe": _run_describe_note_types,
+    "noteTypes.deckCardCounts": _run_deck_card_counts,
     "support.sendFeedback": _run_send_feedback,
     "account.refresh": _run_refresh_account,
     "auth.exchangeCode": _run_exchange_auth_code,

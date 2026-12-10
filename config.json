@@ -28,5 +28,6 @@
   "did_see_generated_prompt_tip": false,
   "did_dismiss_tutor_smart_field_tip": false,
   "did_see_tutor_web_search_note": false,
+  "did_see_one_deck_note": false,
   "prefers_writing_prompts": null
 }

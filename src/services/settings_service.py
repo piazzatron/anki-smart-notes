@@ -46,6 +46,7 @@ def save_settings(settings: Settings) -> None:
         settings.did_dismiss_tutor_smart_field_tip
     )
     config.did_see_tutor_web_search_note = settings.did_see_tutor_web_search_note
+    config.did_see_one_deck_note = settings.did_see_one_deck_note
     config.prefers_writing_prompts = settings.prefers_writing_prompts
 
 
@@ -79,4 +80,5 @@ class Settings:
     did_see_generated_prompt_tip: bool
     did_dismiss_tutor_smart_field_tip: bool
     did_see_tutor_web_search_note: bool
+    did_see_one_deck_note: bool
     prefers_writing_prompts: bool

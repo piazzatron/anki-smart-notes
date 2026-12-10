@@ -68,6 +68,8 @@ class Config:
     did_dismiss_tutor_smart_field_tip: bool
     # The tutor's one-time note, on its first web search card, that searches cost much more.
     did_see_tutor_web_search_note: bool
+    # The field editor's one-time note on what a Smart Field for one deck does.
+    did_see_one_deck_note: bool
     # The prompt mode new text and image fields open in: the one last saved with.
     # None until set (see build_settings).
     prefers_writing_prompts: Optional[bool]

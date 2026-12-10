@@ -97,6 +97,8 @@ class SettingsDto(TypedDict):
     # Web builds older than the add-on that added it don't send it.
     didDismissTutorSmartFieldTip: NotRequired[bool]
     didSeeTutorWebSearchNote: bool
+    # Web builds older than the add-on that added it don't send it.
+    didSeeOneDeckNote: NotRequired[bool]
     prefersWritingPrompts: bool
     # Written by tutor.setDocked and tutor.setInToolbar, not settings.save.
     tutorDocked: bool

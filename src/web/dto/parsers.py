@@ -189,6 +189,7 @@ def parse_settings(payload: dict[str, Any]) -> Settings:
     raw = cast(SettingsDto, payload)
     # Web builds that don't send it keep what's set.
     dismissed_tip = raw.get("didDismissTutorSmartFieldTip")
+    one_deck_note = raw.get("didSeeOneDeckNote")
     return Settings(
         generate_at_review=raw["generateAtReview"],
         generate_on_add=raw["generateOnAdd"],
@@ -207,6 +208,9 @@ def parse_settings(payload: dict[str, Any]) -> Settings:
             else dismissed_tip
         ),
         did_see_tutor_web_search_note=raw["didSeeTutorWebSearchNote"],
+        did_see_one_deck_note=(
+            config.did_see_one_deck_note if one_deck_note is None else one_deck_note
+        ),
         prefers_writing_prompts=raw["prefersWritingPrompts"],
     )
 

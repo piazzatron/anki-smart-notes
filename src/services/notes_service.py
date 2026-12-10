@@ -26,7 +26,7 @@ ANK-679), so the add-on exposes the data and leaves interpreting it to the web a
 
 import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, cast
 
 from anki.collection import SearchNode
 from anki.errors import SearchError
@@ -91,6 +91,21 @@ def search_notes(query: str, limit: int, offset: int = 0) -> NoteSearchResult:
         total=len(note_ids),
         notes=[col.get_note(note_id) for note_id in note_ids[offset : offset + limit]],
     )
+
+
+def deck_card_counts(note_type_id: int) -> dict[int, int]:
+    """How many cards of a note type each deck holds, by the card's own deck: the
+    deck a Smart Field for one deck matches. Decks without any are left out. Main
+    thread only."""
+    if not mw or not mw.col or not mw.col.db:
+        raise ValueError("Anki collection is not available")
+
+    rows = mw.col.db.all(
+        "select c.did, count() from cards c join notes n on n.id = c.nid"
+        " where n.mid = ? group by c.did",
+        note_type_id,
+    )
+    return {cast(int, deck_id): cast(int, count) for deck_id, count in rows}
 
 
 def describe_note_types(

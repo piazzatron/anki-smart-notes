@@ -1146,6 +1146,34 @@ async def test_note_types_describe_returns_schemas_and_note_counts(real_collecti
     assert [nt["id"] for nt in body["result"]["noteTypes"]] == [basic["id"]]
 
 
+@pytest.mark.asyncio
+async def test_deck_card_counts_counts_a_note_types_cards_by_their_own_deck(
+    real_collection,
+):
+    col = real_collection
+    reversed_type = col.models.by_name("Basic (and reversed card)")
+    vocab = col.decks.id("Vocab")
+    other = col.decks.id("Other")
+    for front in ("dog", "cat"):
+        note = col.new_note(reversed_type)
+        note["Front"] = front
+        note["Back"] = front.upper()
+        col.add_note(note, vocab)
+    # One card moved out: each card counts in the deck it's in.
+    moved = col.get_note(col.find_notes("cat")[0]).cards()[1]
+    col.set_deck([moved.id], other)
+    # Another note type's cards don't count.
+    basic = col.new_note(col.models.by_name("Basic"))
+    basic["Front"] = "fish"
+    col.add_note(basic, other)
+
+    _, body = await _post_command(
+        "noteTypes.deckCardCounts", {"noteTypeId": reversed_type["id"]}
+    )
+
+    assert body["result"] == {"counts": {str(vocab): 3, str(other): 1}}
+
+
 def test_server_falls_back_to_the_next_port_when_the_first_is_taken(monkeypatch):
     import socket
     import urllib.request

@@ -84,6 +84,7 @@ SETTINGS_DTO: dto.SettingsDto = {
     "didSeeGeneratedPromptTip": False,
     "didDismissTutorSmartFieldTip": False,
     "didSeeTutorWebSearchNote": False,
+    "didSeeOneDeckNote": False,
     "prefersWritingPrompts": False,
 }
 
@@ -475,6 +476,7 @@ def test_build_settings_reads_config(monkeypatch):
         did_see_generated_prompt_tip=True,
         did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
+        did_see_one_deck_note=False,
         prefers_writing_prompts=True,
         tutor_docked=True,
         tutor_in_toolbar=True,
@@ -496,6 +498,7 @@ def test_build_settings_reads_config(monkeypatch):
         "didSeeGeneratedPromptTip": True,
         "didDismissTutorSmartFieldTip": False,
         "didSeeTutorWebSearchNote": False,
+        "didSeeOneDeckNote": False,
         "prefersWritingPrompts": True,
         "tutorDocked": True,
         "tutorInToolbar": True,
@@ -523,6 +526,7 @@ def test_build_settings_seeds_the_prompt_mode_once(monkeypatch, smart_fields, ex
         did_see_generated_prompt_tip=False,
         did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
+        did_see_one_deck_note=False,
         prefers_writing_prompts=None,
         tutor_docked=True,
         tutor_in_toolbar=True,
@@ -855,6 +859,7 @@ def test_settings_survive_build_parse_round_trip(monkeypatch):
         did_see_generated_prompt_tip=True,
         did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
+        did_see_one_deck_note=False,
         prefers_writing_prompts=True,
         tutor_docked=True,
         tutor_in_toolbar=True,
@@ -877,6 +882,7 @@ def test_settings_survive_build_parse_round_trip(monkeypatch):
         did_see_generated_prompt_tip=True,
         did_dismiss_tutor_smart_field_tip=False,
         did_see_tutor_web_search_note=False,
+        did_see_one_deck_note=False,
         prefers_writing_prompts=True,
     )
 

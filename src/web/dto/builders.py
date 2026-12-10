@@ -198,6 +198,7 @@ def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
         didSeeGeneratedPromptTip=config.did_see_generated_prompt_tip,
         didDismissTutorSmartFieldTip=config.did_dismiss_tutor_smart_field_tip,
         didSeeTutorWebSearchNote=config.did_see_tutor_web_search_note,
+        didSeeOneDeckNote=config.did_see_one_deck_note,
         prefersWritingPrompts=config.prefers_writing_prompts,
         tutorDocked=config.tutor_docked,
         tutorInToolbar=config.tutor_in_toolbar,
