@@ -154,8 +154,13 @@ def bump_usage_counter() -> None:
         and not config.did_show_rate_dialog
         and app_state.state["status"] == "AUTHENTICATED"
     ):
+        from aqt import mw
+        from aqt.qt import QApplication
+
         from .ui.rate_dialog import RateDialog
 
         config.did_show_rate_dialog = True
-        dialog = RateDialog()
+        # Over the window the generation ran from (the Browser, the editor), not the
+        # main window behind it.
+        dialog = RateDialog(QApplication.activeWindow() or mw)
         dialog.exec()

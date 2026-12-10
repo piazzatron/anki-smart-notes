@@ -17,6 +17,8 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+from typing import Optional
+
 from aqt import (
     QDialog,
     QDialogButtonBox,
@@ -26,6 +28,7 @@ from aqt import (
     QPushButton,
     Qt,
     QVBoxLayout,
+    QWidget,
 )
 from aqt.utils import openLink
 
@@ -45,8 +48,8 @@ UNAVAILABLE_MSG = "Thanks for the review! This account has already had its free 
 class RateDialog(QDialog):
     """For some reason QMessageBox doesn't support links (tried everything; it's supposed to) - maybe a PyQt issue or Anki issue. So, I'm using a custom dialog for this."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, parent: Optional[QWidget]) -> None:
+        super().__init__(parent)
         self.setObjectName("smartNotesRateDialog")
         # The free month is for users who haven't paid: trials and the free
         # plan. Paid users see the standard review message.
