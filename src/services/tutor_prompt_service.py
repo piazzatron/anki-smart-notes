@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 # The most quick actions the tutor shows.
-MAX_TUTOR_PROMPTS = 8
+MAX_TUTOR_PROMPTS = 16
 
 # The quick actions a new profile starts with, by starter key: (label, prompt).
 # Between them they show off explaining, making an image and audio, and tidying
