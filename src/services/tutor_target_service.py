@@ -34,8 +34,9 @@ from anki.notes import NoteFieldsCheckResult, NoteId
 from anki.stdmodels import get_stock_notetypes
 from aqt import mw
 from aqt.editor import EditorMode
+from aqt.operations.card import set_card_deck
 from aqt.operations.deck import add_deck
-from aqt.operations.note import add_note, update_note
+from aqt.operations.note import add_note, remove_notes, update_note
 from aqt.operations.notetype import add_notetype_legacy, update_notetype_legacy
 from aqt.operations.scheduling import suspend_cards, unsuspend_cards
 from aqt.qt import QApplication, sip
@@ -500,6 +501,69 @@ class TutorTargetService:
                 change = suspend_cards if request.suspended else unsuspend_cards
                 change(parent=mw, card_ids=[card.id for card in cards]).success(
                     succeeded
+                ).failure(lambda error: _fail(loop, result, error)).run_in_background()
+                _reactivate_after_progress(QApplication.activeWindow())
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
+    async def delete_notes(
+        self, target: TutorTargetDto | None, note_ids: list[int] | None
+    ) -> dict[str, Any]:
+        """Deletes notes and all their cards, the ones `note_ids` names or else
+        the open card's, as one change Anki can undo. Answers with each deleted
+        note's id and the start of its first field, so the tutor can say what
+        went."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                assert mw
+                notes = _notes_to_change(target, note_ids)
+                deleted = [
+                    {"id": int(note.id), "text": _note_text(note)} for note in notes
+                ]
+                remove_notes(parent=mw, note_ids=[note.id for note in notes]).success(
+                    lambda _changes: _finish(
+                        loop, result, {"deleted": len(deleted), "notes": deleted}
+                    )
+                ).failure(lambda error: _fail(loop, result, error)).run_in_background()
+                _reactivate_after_progress(QApplication.activeWindow())
+            except Exception as error:
+                _fail(loop, result, error)
+
+        self._run_on_main(loop, result, start)
+        return await result
+
+    async def move_cards(
+        self, target: TutorTargetDto | None, note_ids: list[int] | None, deck: str
+    ) -> dict[str, Any]:
+        """Moves every card of the notes `note_ids` names, or else of the open
+        card's note, to a deck named as create_note names one, as one change
+        Anki can undo."""
+        loop = asyncio.get_running_loop()
+        result: asyncio.Future[dict[str, Any]] = loop.create_future()
+
+        def start() -> None:
+            try:
+                assert mw and mw.col
+                col = mw.col
+                notes = _notes_to_change(target, note_ids)
+                deck_id = _resolve_deck(deck)
+                card_ids = [card_id for note in notes for card_id in note.card_ids()]
+                set_card_deck(parent=mw, card_ids=card_ids, deck_id=deck_id).success(
+                    lambda _changes: _finish(
+                        loop,
+                        result,
+                        {
+                            "deck": col.decks.name(deck_id),
+                            "noteIds": [int(note.id) for note in notes],
+                            "cardCount": len(card_ids),
+                        },
+                    )
                 ).failure(lambda error: _fail(loop, result, error)).run_in_background()
                 _reactivate_after_progress(QApplication.activeWindow())
             except Exception as error:
@@ -1329,6 +1393,40 @@ def _failure_code(error: Exception) -> str:
     if isinstance(error, NETWORK_ERRORS):
         return UNREACHABLE_CODE
     return "error"
+
+
+def _notes_to_change(
+    target: TutorTargetDto | None, note_ids: list[int] | None
+) -> list[Note]:
+    """The notes a delete or move works on: the ones `note_ids` names, or the
+    open card's. An unknown id refuses the whole change."""
+    if not mw or not mw.col:
+        raise RuntimeError("Anki collection is unavailable")
+    if note_ids == []:
+        raise ValueError("noteIds is empty: omit it for the open card's note")
+    if note_ids is None:
+        open_note_id = _target_note_id(target)
+        if open_note_id is None:
+            raise ValueError(
+                "No open card in the collection (an Add window's note isn't added "
+                "yet): pass noteIds from search_notes."
+            )
+        note_ids = [open_note_id]
+    notes: list[Note] = []
+    for note_id in dict.fromkeys(note_ids):
+        try:
+            notes.append(mw.col.get_note(NoteId(note_id)))
+        except NotFoundError as error:
+            raise ValueError(
+                f"No note with id {note_id}, so nothing was changed"
+            ) from error
+    return notes
+
+
+def _note_text(note: Note) -> str:
+    """The start of a note's first non-empty field, as text."""
+    texts = (html_to_text(value) for value in note.fields)
+    return next((text for text in texts if text), "")[:100]
 
 
 def _target_note_id(target: TutorTargetDto | None) -> int | None:

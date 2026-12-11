@@ -1093,6 +1093,24 @@ async def _run_tutor_create_deck(payload: dict[str, Any]) -> dict[str, Any]:
     return await tutor_target_service.create_deck(str(payload["name"]))
 
 
+def _note_ids(payload: dict[str, Any]) -> Optional[list[int]]:
+    """The noteIds a tutor tool names; None for the open card's note."""
+    note_ids = payload.get("noteIds")
+    return None if note_ids is None else [int(note_id) for note_id in note_ids]
+
+
+async def _run_tutor_delete_notes(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.delete_notes(
+        payload.get("target"), _note_ids(payload)
+    )
+
+
+async def _run_tutor_move_cards(payload: dict[str, Any]) -> dict[str, Any]:
+    return await tutor_target_service.move_cards(
+        payload.get("target"), _note_ids(payload), str(payload["deck"])
+    )
+
+
 async def _run_tutor_create_note_type(payload: dict[str, Any]) -> dict[str, Any]:
     return await tutor_target_service.create_note_type(
         str(payload["name"]),
@@ -1294,6 +1312,8 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.addNote": _run_tutor_add_note,
     "tutor.listDecks": _run_tutor_list_decks,
     "tutor.createDeck": _run_tutor_create_deck,
+    "tutor.deleteNotes": _run_tutor_delete_notes,
+    "tutor.moveCards": _run_tutor_move_cards,
     "tutor.createNoteType": _run_tutor_create_note_type,
     "tutor.addField": _run_tutor_add_field,
     "tutor.renameField": _run_tutor_rename_field,

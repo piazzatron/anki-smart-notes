@@ -1508,6 +1508,105 @@ async def test_set_suspended_says_what_it_could_not_find(
 
 
 @pytest.mark.asyncio
+async def test_delete_notes_deletes_only_the_named_notes_and_undoes(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "remove_notes",
+        lambda *, parent, note_ids: ImmediateCollectionOp(
+            lambda: col.remove_notes(note_ids)
+        ),
+    )
+    kept = reversed_note(col, "購入")
+    doomed = [reversed_note(col, "<b>購</b>読"), reversed_note(col, "購買")]
+
+    result = await TutorTargetService().delete_notes(None, [note.id for note in doomed])
+
+    assert result == {
+        "deleted": 2,
+        "notes": [
+            {"id": doomed[0].id, "text": "購読"},
+            {"id": doomed[1].id, "text": "購買"},
+        ],
+    }
+    assert col.find_notes("") == [kept.id]
+
+    # Anki's Edit > Undo brings them back, cards and all.
+    col.undo()
+    assert sorted(col.find_notes("")) == sorted([kept.id, *(n.id for n in doomed)])
+    assert col.card_count() == 6
+
+
+@pytest.mark.asyncio
+async def test_delete_notes_deletes_the_open_cards_note_or_nothing(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "remove_notes",
+        lambda *, parent, note_ids: ImmediateCollectionOp(
+            lambda: col.remove_notes(note_ids)
+        ),
+    )
+    note = reversed_note(col, "購")
+    other = reversed_note(col, "購入")
+    service = TutorTargetService()
+
+    # An unknown id refuses the whole delete.
+    with pytest.raises(ValueError, match="No note with id 123456"):
+        await service.delete_notes(None, [other.id, 123456])
+    with pytest.raises(ValueError, match="No open card"):
+        await service.delete_notes(None, None)
+    # An empty list names no notes; it never falls back to the open card's.
+    with pytest.raises(ValueError, match="noteIds is empty"):
+        await service.delete_notes({"mode": "review", "cardId": note.card_ids()[0]}, [])
+    assert len(col.find_notes("")) == 2
+
+    open_card: TutorTargetDto = {"mode": "review", "cardId": note.card_ids()[0]}
+    result = await service.delete_notes(open_card, None)
+
+    assert result == {"deleted": 1, "notes": [{"id": note.id, "text": "購"}]}
+    assert col.find_notes("") == [other.id]
+
+
+@pytest.mark.asyncio
+async def test_move_cards_moves_every_card_of_the_notes_and_undoes(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "set_card_deck",
+        lambda *, parent, card_ids, deck_id: ImmediateCollectionOp(
+            lambda: col.set_deck(card_ids, deck_id)
+        ),
+    )
+    col.decks.id("Japanese::Vocab")
+    col.decks.id("Spanish::Vocab")
+    note = reversed_note(col, "購")
+    other = reversed_note(col, "購入")
+
+    def decks(n: Any) -> list[str]:
+        return [col.decks.name(card.did) for card in col.get_note(n.id).cards()]
+
+    # Ambiguous short names are refused, as create_note refuses them.
+    with pytest.raises(ValueError, match="Ambiguous deck"):
+        await TutorTargetService().move_cards(None, [note.id], "Vocab")
+
+    result = await TutorTargetService().move_cards(None, [note.id], "japanese::vocab")
+
+    assert result == {"deck": "Japanese::Vocab", "noteIds": [note.id], "cardCount": 2}
+    assert decks(note) == ["Japanese::Vocab", "Japanese::Vocab"]
+    assert decks(other) == ["Default", "Default"]
+
+    col.undo()
+    assert decks(note) == ["Default", "Default"]
+
+
+@pytest.mark.asyncio
 async def test_a_note_by_id_is_read_and_edited_in_the_collection(
     suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
