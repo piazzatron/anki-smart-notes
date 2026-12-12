@@ -27,6 +27,7 @@ from collections.abc import Callable
 from typing import Any, Optional
 
 from anki import lang
+from anki.sound import SoundOrVideoTag
 from aqt import mw
 from aqt.browser.sidebar.item import SidebarItemType
 from aqt.qt import (
@@ -222,6 +223,23 @@ def mark_synced(_payload: dict[str, Any]) -> dict[str, Any]:
     assert mw and mw.col and mw.col.db
     mw.col.db.execute("update col set ls = scm")
     return {"fullSyncDue": bool(mw.col.schema_changed())}
+
+
+def reviewer_card(_payload: dict[str, Any]) -> dict[str, Any]:
+    """The reviewer's card as it's drawn: its note, the side it shows, and the
+    sound files that side plays, which Replay (R) replays."""
+    reviewer = mw.reviewer if mw and mw.state == "review" else None
+    card = reviewer.card if reviewer else None
+    if not reviewer or not card:
+        return {"noteId": None, "side": None, "sounds": []}
+    tags = (
+        card.answer_av_tags() if reviewer.state == "answer" else card.question_av_tags()
+    )
+    return {
+        "noteId": card.nid,
+        "side": reviewer.state,
+        "sounds": [t.filename for t in tags if isinstance(t, SoundOrVideoTag)],
+    }
 
 
 def remove_note_type(payload: dict[str, Any]) -> dict[str, Any]:
@@ -729,6 +747,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "dev.usage": usage,
     "dev.collection.markSynced": mark_synced,
     "dev.noteType.remove": remove_note_type,
+    "dev.reviewer": reviewer_card,
     "dev.qt.keys": send_keys,
     "dev.qt.type": type_text,
     "dev.qt.menu": list_menu,

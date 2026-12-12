@@ -66,7 +66,7 @@ from .nodes import FieldNode
 from .sentry import run_async_in_background_with_sentry
 from .services.smart_field_service import smart_field_service
 from .ui.i18n import native_action_text
-from .ui.ui_utils import show_message_box
+from .ui.ui_utils import redraw_reviewer_if_showing, show_message_box
 from .utils import run_on_main
 from .utils.notes_utils import get_note_type_id, note_decks
 
@@ -574,6 +574,9 @@ class NoteProcessor:
         finally:
             if will_show_progress:
                 run_on_main(lambda: mw.progress.finish())  # type: ignore
+            # Once per note, not per field, so its audio autoplays once.
+            if did_update:
+                run_on_main(lambda: redraw_reviewer_if_showing(note.id))
             if generated and self.on_fields_generated:
                 on_generated = self.on_fields_generated
                 run_on_main(lambda: on_generated(note, generated))

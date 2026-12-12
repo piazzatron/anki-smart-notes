@@ -43,6 +43,7 @@ from fixtures import (
 )
 
 import src.note_proccessor
+import src.ui.ui_utils
 import src.utils.notes_utils
 from src.api_client import OutOfCreditsError, UserDisplayableError
 from src.event_bus import UpgradeRequested
@@ -982,6 +983,50 @@ async def test_browser_batch_keeps_edits_made_to_other_fields_meanwhile(monkeypa
         work()
 
     assert col.saved[1] == {"f1": "1", "f2": p("1"), "f3": "edited"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown_note_id, redraws", [(1, 1), (2, 0)])
+async def test_generation_redraws_the_reviewer_once_when_it_shows_the_note(
+    shown_note_id, redraws, monkeypatch
+):
+    col = SavingCollection({1: {"f1": "1", "f2": "", "f3": ""}})
+    redrawn = []
+
+    class MockReviewer:
+        card = SimpleNamespace(nid=shown_note_id)
+
+        def _redraw_current_card(self):
+            # Its redraw shows the note as it's saved by now.
+            redrawn.append(dict(col.saved[1]))
+
+    class MockMw:
+        progress = MockProgress()
+        state = "review"
+        reviewer = MockReviewer()
+
+    MockMw.col = col  # type: ignore[attr-defined]
+    n = col.get_note(1)
+    processor = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=n,
+        prompts_map={"f2": "{{f1}}", "f3": "{{f2}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+    main_thread_work = []
+    monkeypatch.setattr(src.note_proccessor, "mw", MockMw())
+    monkeypatch.setattr(src.ui.ui_utils, "mw", MockMw())
+    monkeypatch.setattr(src.note_proccessor, "run_on_main", main_thread_work.append)
+
+    # Two fields, in two levels of the graph, redraw once: each redraw
+    # autoplays the card's audio.
+    await processor.process_note(n, deck_id=1, surface="editor")
+    for work in main_thread_work:
+        work()
+
+    assert redrawn == [col.saved[1]] * redraws
+    assert col.saved[1]["f3"] == p(p("1"))
 
 
 """

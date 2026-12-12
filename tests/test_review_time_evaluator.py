@@ -54,10 +54,6 @@ class MockCollection:
 class MockReviewer:
     def __init__(self, card: MockCard | None) -> None:
         self.card = card
-        self.redraws = 0
-
-    def _redraw_current_card(self) -> None:
-        self.redraws += 1
 
 
 class MockMw:
@@ -430,7 +426,7 @@ def test_tick_clears_stale_pending_tick_when_starting_batch(monkeypatch):
     assert len(started_batches) == 1
 
 
-def test_maybe_redraw_only_for_current_card(monkeypatch):
+def test_sparkles_only_for_a_changed_current_card(monkeypatch):
     current = MockCard(id=1)
     evaluator, _, review_time_evaluator = setup_review_time_evaluator(
         monkeypatch,
@@ -440,11 +436,10 @@ def test_maybe_redraw_only_for_current_card(monkeypatch):
     sparkles = []
     monkeypatch.setattr(review_time_evaluator, "Sparkle", lambda: sparkles.append(True))
 
-    evaluator.maybe_redraw_and_sparkle(2, True)
-    evaluator.maybe_redraw_and_sparkle(1, False)
-    evaluator.maybe_redraw_and_sparkle(1, True)
+    evaluator.maybe_sparkle(2, True)
+    evaluator.maybe_sparkle(1, False)
+    evaluator.maybe_sparkle(1, True)
 
-    assert review_time_evaluator.mw.reviewer.redraws == 1
     assert sparkles == [True]
 
 

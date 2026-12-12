@@ -26,6 +26,18 @@ from anki.models import NotetypeId
 from aqt import QFont, QFormLayout, QMessageBox, QPushButton, Qt, dialogs, mw
 
 
+def redraw_reviewer_if_showing(note_id: int) -> None:
+    """Redraws the reviewer's card, on the side it's showing, if it belongs to
+    `note_id`, so a newly generated field shows and its new audio is what plays
+    and replays. Anki's own redraw reloads the card first, dropping its cached
+    render and sound list."""
+    if not mw or mw.state != "review":
+        return
+    card = mw.reviewer.card
+    if card and card.nid == note_id:
+        mw.reviewer._redraw_current_card()  # pyright: ignore[reportPrivateUsage]
+
+
 def open_anki_browser() -> None:
     dialogs.open("Browser", mw)
 

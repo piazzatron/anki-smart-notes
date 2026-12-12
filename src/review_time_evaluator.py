@@ -253,8 +253,9 @@ class ReviewTimeEvaluator:
             return
 
         run_on_main(
-            lambda card_id=card.id,
-            did_change=did_change: self.maybe_redraw_and_sparkle(card_id, did_change)
+            lambda card_id=card.id, did_change=did_change: self.maybe_sparkle(
+                card_id, did_change
+            )
         )
 
     def on_complete(self, _: Any) -> None:
@@ -283,12 +284,11 @@ class ReviewTimeEvaluator:
         self.pending_tick = False
         self.tick()
 
-    def maybe_redraw_and_sparkle(self, card_id: CardId, did_change: bool) -> None:
+    def maybe_sparkle(self, card_id: CardId, did_change: bool) -> None:
+        """Sparkles when the card on screen changed. process_note has redrawn it."""
         if not did_change or not mw or not mw.reviewer:
             return
 
-        reviewer: Any = mw.reviewer
-        current_card = reviewer.card
+        current_card = mw.reviewer.card
         if current_card is not None and current_card.id == card_id:
-            reviewer._redraw_current_card()
             Sparkle()

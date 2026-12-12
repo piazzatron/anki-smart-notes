@@ -33,7 +33,7 @@ from ..telemetry import track_click
 from .custom_prompt import CustomImagePrompt, CustomTextPrompt, CustomTTSPrompt
 from .generate_affordances import missing_inputs_message, show_generated_note
 from .i18n import native_action_text
-from .ui_utils import show_message_box
+from .ui_utils import redraw_reviewer_if_showing, show_message_box
 
 
 class FieldMenu:
@@ -156,6 +156,7 @@ class FieldMenu:
                 saved = mw.col.get_note(note.id)  # type: ignore
                 saved[self.field_upper] = res
                 mw.col.update_note(saved)  # type: ignore
+                redraw_reviewer_if_showing(note.id)
 
             # Shows it in either editor, and redraws the Browser's preview.
             show_generated_note(self.editor, note, original_fields)

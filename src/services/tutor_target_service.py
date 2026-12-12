@@ -1016,13 +1016,6 @@ class TutorTargetService:
                         ed.loadNoteKeepingFocus()
 
                     reload_editor.call_after_note_saved(reload, keepFocus=True)
-            if (
-                mw
-                and mw.state == "review"
-                and mw.reviewer.card
-                and mw.reviewer.card.nid == note.id
-            ):
-                mw.reviewer._redraw_current_card()  # pyright: ignore[reportPrivateUsage]
 
         async def regenerate() -> None:
             for name in starts:
