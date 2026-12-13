@@ -1338,7 +1338,9 @@ async def test_window_opened_command_attaches_the_window_session(
     monkeypatch.setattr(src.api_client.api, "amplitude_session_id", None)
     monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
     tracked_events: list[str] = []
-    monkeypatch.setattr(src.local_server, "track_event", tracked_events.append)
+    monkeypatch.setattr(
+        src.local_server, "track_event", lambda event, *_: tracked_events.append(event)
+    )
 
     server = _make_server()
     async with TestClient(TestServer(_make_app(server))) as client:

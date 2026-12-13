@@ -96,6 +96,7 @@ from .services.tutor_target_service import tutor_target_service
 from .services.usage_service import get_times_used
 from .telemetry import track_event
 from .ui import app_windows
+from .ui.browser_session import start_browser_session
 from .ui.changelog import build_whats_new
 from .ui.ui_utils import open_anki_browser, open_browser_on_field
 from .utils import get_version
@@ -1177,6 +1178,7 @@ def _run_open_browser(payload: dict[str, Any]) -> None:
             ),
         }
     track_event("ui_view", {"surface": "browser", **view})
+    start_browser_session(view["source"])
 
 
 def _run_window_opened(payload: dict[str, Any]) -> None:
@@ -1184,9 +1186,19 @@ def _run_window_opened(payload: dict[str, Any]) -> None:
     # it carry the window's Amplitude session. The main window's session is the
     # one global session: the tutor and other small windows leave it alone.
     opened = dto.parse_ui_window_opened(payload)
-    if opened.get("window", "main") == "main":
-        api.amplitude_session_id = opened["amplitudeSessionId"]
-    track_event("smart_notes_window_opened")
+    if opened.get("window", "main") != "main":
+        track_event("smart_notes_window_opened")
+        return
+
+    api.amplitude_session_id = opened["amplitudeSessionId"]
+    # Counts only: an empty collection reads differently from a note type the
+    # user's cards don't use.
+    note_types = mw.col.models.all_use_counts() if mw and mw.col else []
+    counts = {note_type.name: note_type.use_count for note_type in note_types}
+    track_event(
+        "smart_notes_window_opened",
+        {"note_count": sum(counts.values()), "note_type_note_counts": counts},
+    )
 
 
 def _run_open_tutor(_: dict[str, Any]) -> None:

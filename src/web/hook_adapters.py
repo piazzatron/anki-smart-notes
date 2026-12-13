@@ -39,13 +39,15 @@ from ..event_bus import (
 )
 from ..logger import logger
 from ..services.tutor_target_service import tutor_target_service
-from ..ui import app_windows
+from ..ui import app_windows, browser_session
 from . import dto
 
 
 def setup_web_hooks() -> None:
     gui_hooks.add_cards_did_change_deck.append(on_add_cards_deck_changed)
     gui_hooks.browser_did_change_row.append(on_browser_row_changed)
+    gui_hooks.browser_did_change_row.append(browser_session.on_browser_row_changed)
+    gui_hooks.profile_will_close.append(browser_session.on_profile_will_close)
     gui_hooks.editor_did_init.append(on_editor_initialized)
     gui_hooks.editor_did_load_note.append(on_editor_note_loaded)
     gui_hooks.operation_did_execute.append(on_operation_did_execute)
