@@ -23,6 +23,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 import asyncio
 import inspect
+import time
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -223,6 +224,25 @@ def mark_synced(_payload: dict[str, Any]) -> dict[str, Any]:
     assert mw and mw.col and mw.col.db
     mw.col.db.execute("update col set ls = scm")
     return {"fullSyncDue": bool(mw.col.schema_changed())}
+
+
+def review_history(payload: dict[str, Any]) -> dict[str, Any]:
+    """Replaces the collection's whole review log with one review of `cardId`
+    `daysAgo` days ago, uploaded by a sync (usn 1) when `synced`, or with
+    nothing when `daysAgo` is null: the history the review offer's gate reads
+    (AnkiConnect's insertReviews can't set the usn)."""
+    assert mw and mw.col and mw.col.db
+    mw.col.db.execute("delete from revlog")
+    days = payload.get("daysAgo")
+    if days is not None:
+        mw.col.db.execute(
+            "insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type)"
+            " values (?, ?, ?, 3, 4, 0, 2500, 6000, 0)",
+            int(time.time() * 1000) - int(days) * 86_400_000,
+            int(payload["cardId"]),
+            1 if payload.get("synced") else -1,
+        )
+    return {"reviews": mw.col.db.scalar("select count() from revlog")}
 
 
 def reviewer_card(_payload: dict[str, Any]) -> dict[str, Any]:
@@ -746,6 +766,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "dev.qt.lang": set_language,
     "dev.usage": usage,
     "dev.collection.markSynced": mark_synced,
+    "dev.collection.reviewHistory": review_history,
     "dev.noteType.remove": remove_note_type,
     "dev.reviewer": reviewer_card,
     "dev.qt.keys": send_keys,

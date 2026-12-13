@@ -69,6 +69,7 @@ from .logger import logger
 from .review_claim import get_review_claim_state, send_review_claim
 from .sentry import sentry
 from .services import auth_service, settings_service
+from .services.anki_history_service import open_profile_history, read_history
 from .services.notes_service import (
     deck_card_counts,
     describe_note_types,
@@ -1045,6 +1046,27 @@ def _run_refresh_account(payload: dict[str, Any]) -> None:
     auth_service.refresh_account()
 
 
+async def _run_get_anki_history(payload: dict[str, Any]) -> dto.AnkiHistoryDto:
+    """How long this install's profiles have been studied and synced. The
+    closed profiles' collections are read off the main thread."""
+    loop = asyncio.get_running_loop()
+    (open_reviews, others), signed_in = await loop.run_in_executor(
+        None,
+        lambda: _run_on_main_sync(
+            lambda: (open_profile_history(), bool(mw and mw.pm and mw.pm.sync_auth()))
+        ),
+    )
+    history = await loop.run_in_executor(
+        None, lambda: read_history(open_reviews, others, sync_signed_in=signed_in)
+    )
+    return dto.AnkiHistoryDto(
+        profiles=history.profiles,
+        firstReviewAt=history.first_review_ms,
+        firstSyncedReviewAt=history.first_synced_review_ms,
+        syncSignedIn=history.sync_signed_in,
+    )
+
+
 async def _run_get_review_claim(payload: dict[str, Any]) -> dict[str, str]:
     return {"state": await get_review_claim_state()}
 
@@ -1298,6 +1320,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "account.refresh": _run_refresh_account,
     "auth.exchangeCode": _run_exchange_auth_code,
     "auth.logout": _run_logout,
+    "anki.history": _run_get_anki_history,
     "reviewClaim.get": _run_get_review_claim,
     "reviewClaim.send": _run_send_review_claim,
     "ui.openBrowser": _run_open_browser,

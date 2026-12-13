@@ -1530,3 +1530,46 @@ async def test_tutor_out_of_credits_refreshes_the_account_without_opening_smart_
     assert body["code"] == "out_of_credits"
     # The tutor shows the block itself, so the main window stays shut.
     assert refreshes == ["quiet"]
+
+
+@pytest.mark.asyncio
+async def test_anki_history_reads_the_open_profile_and_every_other(
+    monkeypatch, tmp_path
+):
+    from anki.collection import Collection
+
+    def collection(name: str, review_id: int, usn: int) -> Collection:
+        (tmp_path / name).mkdir()
+        col = Collection(str(tmp_path / name / "collection.anki2"))
+        col.db.execute(
+            "insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type)"
+            " values (?, 1, ?, 3, 1, 0, 2500, 6000, 1)",
+            review_id,
+            usn,
+        )
+        return col
+
+    collection("Old", 1_000, -1).close()
+    # The open profile stays open, as Anki holds it.
+    open_col = collection("Main", 5_000, 3)
+    pm = types.SimpleNamespace(
+        base=str(tmp_path),
+        name="Main",
+        profiles=lambda: ["Main", "Old", "Missing"],
+        sync_auth=lambda: object(),
+    )
+    fake_mw = types.SimpleNamespace(pm=pm, col=open_col)
+    monkeypatch.setattr(src.local_server, "mw", fake_mw)
+    monkeypatch.setattr(src.services.anki_history_service, "mw", fake_mw)
+    monkeypatch.setattr(src.local_server, "_run_on_main_sync", lambda fn: fn())
+
+    status, body = await _post_command("anki.history", {})
+    open_col.close()
+
+    assert status == 200
+    assert body["result"] == {
+        "profiles": 2,
+        "firstReviewAt": 1_000,
+        "firstSyncedReviewAt": 5_000,
+        "syncSignedIn": True,
+    }

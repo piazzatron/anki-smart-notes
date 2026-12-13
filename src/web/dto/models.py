@@ -204,6 +204,13 @@ class NoteDto(TypedDict):
     cards: list[NoteCardDto]
 
 
+class AnkiHistoryDto(TypedDict):
+    profiles: int
+    firstReviewAt: int | None
+    firstSyncedReviewAt: int | None
+    syncSignedIn: bool
+
+
 class NoteSearchResultDto(TypedDict):
     total: int
     notes: list[NoteDto]

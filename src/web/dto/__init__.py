@@ -38,6 +38,7 @@ from .builders import (
     build_tutor_settings,
 )
 from .models import (
+    AnkiHistoryDto,
     NoteSearchResultDto,
     NoteTypesDescribeResultDto,
     PromptGenerateRequest,
@@ -101,6 +102,7 @@ __all__ = [
     "TutorSettingsDto",
     "TutorRecordDto",
     "TutorTargetDto",
+    "AnkiHistoryDto",
     "NoteSearchResultDto",
     "NoteTypesDescribeResultDto",
     "PromptGenerateRequest",
