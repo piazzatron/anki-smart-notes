@@ -554,8 +554,16 @@ class TutorTargetService:
                 notes = _notes_to_change(target, note_ids)
                 deck_id = _resolve_deck(deck)
                 card_ids = [card_id for note in notes for card_id in note.card_ids()]
-                set_card_deck(parent=mw, card_ids=card_ids, deck_id=deck_id).success(
-                    lambda _changes: _finish(
+
+                def succeeded(_changes: object) -> None:
+                    # The header names the open card's deck. The Browser doesn't reload
+                    # its editor's card when the card moves, so reload it here.
+                    for binding in self._editor_bindings.values():
+                        card = binding.editor.card
+                        if card is not None and card.id in card_ids:
+                            card.load()
+                    self.refresh()
+                    _finish(
                         loop,
                         result,
                         {
@@ -564,6 +572,9 @@ class TutorTargetService:
                             "cardCount": len(card_ids),
                         },
                     )
+
+                set_card_deck(parent=mw, card_ids=card_ids, deck_id=deck_id).success(
+                    succeeded
                 ).failure(lambda error: _fail(loop, result, error)).run_in_background()
                 _reactivate_after_progress(QApplication.activeWindow())
             except Exception as error:

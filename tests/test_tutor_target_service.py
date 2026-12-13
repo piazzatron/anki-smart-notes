@@ -1607,6 +1607,34 @@ async def test_move_cards_moves_every_card_of_the_notes_and_undoes(
 
 
 @pytest.mark.asyncio
+async def test_moving_the_open_card_moves_the_targets_deck(
+    suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    col = suspend_collection
+    monkeypatch.setattr(
+        target_module,
+        "set_card_deck",
+        lambda *, parent, card_ids, deck_id: ImmediateCollectionOp(
+            lambda: col.set_deck(card_ids, deck_id)
+        ),
+    )
+    col.decks.id("Archive")
+    note = reversed_note(col, "gato")
+    # The Browser's editor holds its own copy of the card, which a move leaves stale.
+    editor = FakeEditor(note, EditorMode.BROWSER)
+    editor.card = col.get_card(note.card_ids()[0])
+    service = TutorTargetService()
+    bus = MagicMock()
+    monkeypatch.setattr(target_module, "event_bus", bus)
+    service.activate_editor(cast(Editor, editor))
+    handle = bus.publish.call_args.args[0].payload["target"]["handle"]
+
+    await service.move_cards(handle, None, "Archive")
+
+    assert bus.publish.call_args.args[0].payload["target"]["deckName"] == "Archive"
+
+
+@pytest.mark.asyncio
 async def test_a_note_by_id_is_read_and_edited_in_the_collection(
     suspend_collection: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
