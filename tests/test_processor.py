@@ -21,6 +21,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 import asyncio
 import json
+import logging
 import shutil
 import threading
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
+from anki.errors import NotFoundError
 from fixtures import (
     DECK_ID,
     NOTE_TYPE_ID,
@@ -901,9 +903,17 @@ class SavingCollection:
         self.db = FakeAnkiDb(cards=cards)
 
     def get_note(self, note_id):
+        if note_id not in self.saved:
+            raise NotFoundError(
+                message="No such note", help_page=None, context=None, backtrace=None
+            )
         return MockNote(dict(self.saved[note_id]), note_id=note_id)
 
     def update_note(self, note):
+        if note.id not in self.saved:
+            raise NotFoundError(
+                message="No such note", help_page=None, context=None, backtrace=None
+            )
         self.saved[note.id] = dict(note._data)
 
     def update_notes(self, notes):
@@ -1027,6 +1037,37 @@ async def test_generation_redraws_the_reviewer_once_when_it_shows_the_note(
 
     assert redrawn == [col.saved[1]] * redraws
     assert col.saved[1]["f3"] == p(p("1"))
+
+
+@pytest.mark.asyncio
+async def test_generation_skips_saving_a_note_deleted_meanwhile(monkeypatch, caplog):
+    col = SavingCollection({1: {"f1": "1", "f2": ""}})
+
+    class MockMw:
+        progress = MockProgress()
+
+    MockMw.col = col  # type: ignore[attr-defined]
+    n = col.get_note(1)
+    processor = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=n,
+        prompts_map={"f2": "{{f1}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+    main_thread_work = []
+    monkeypatch.setattr(src.note_proccessor, "mw", MockMw())
+    monkeypatch.setattr(src.note_proccessor, "run_on_main", main_thread_work.append)
+
+    # The user deletes the note before its generated field saves.
+    await processor.process_note(n, deck_id=1, surface="review_time")
+    del col.saved[1]
+    with caplog.at_level(logging.INFO):
+        for work in main_thread_work:
+            work()
+
+    assert col.saved == {}
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 """

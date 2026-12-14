@@ -28,6 +28,7 @@ from typing import Optional
 import aiohttp
 from anki.cards import Card, CardId
 from anki.decks import DeckId
+from anki.errors import NotFoundError
 from anki.notes import Note, NoteId
 from aqt import mw
 
@@ -110,10 +111,14 @@ def _save_generated_field(note: Note, field: str) -> None:
     holds it now: the user, a sync or another add-on may have edited its other fields
     while the field generated. Anki folds an update of a note into the undo step before
     it when that was an update of the same note, so each save goes under a named step
-    of its own."""
+    of its own. Skips a note deleted meanwhile (in the Browser, by an undo or a sync)."""
     if not mw or not mw.col:
         return
-    saved = mw.col.get_note(note.id)
+    try:
+        saved = mw.col.get_note(note.id)
+    except NotFoundError:
+        logger.info(f"Note {note.id} was deleted while {field} generated, not saving")
+        return
     saved[field] = note[field]
     undo_entry = mw.col.add_custom_undo_entry(
         native_action_text("generate_smart_field")
