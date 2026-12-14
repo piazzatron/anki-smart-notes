@@ -25,7 +25,9 @@ from pathlib import Path
 from aqt import mw
 
 
-def setup_logger() -> None:
+def setup_logger(append: bool = False) -> None:
+    """Attaches the stdout and smart-notes.log handlers. A fresh start truncates
+    the log; `append` keeps it, for reopening after a profile switch closed it."""
     if not mw:
         return
 
@@ -60,7 +62,9 @@ def setup_logger() -> None:
             # 7548235574 - something do with a shared Anki folder.
             log_path = log_file_path()
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            file_handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
+            file_handler = logging.FileHandler(
+                log_path, mode="a" if append else "w", encoding="utf-8"
+            )
         except OSError as exc:
             logger.warning(
                 "Could not open Smart Notes log file; "

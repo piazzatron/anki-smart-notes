@@ -60,7 +60,7 @@ from .local_server import (
     no_smart_fields_url,
     stop_local_server,
 )
-from .logger import cleanup_logger, logger
+from .logger import cleanup_logger, logger, setup_logger
 from .note_proccessor import BatchResult, NoteProcessor
 from .review_time_evaluator import ReviewTimeEvaluator
 from .sentry import sentry, with_sentry
@@ -588,6 +588,10 @@ def on_browser_menus_did_init(b: browser.Browser) -> None:  # type: ignore
 
 @_with_processor  # type: ignore
 def on_profile_did_open(processor: NoteProcessor) -> None:
+    # Profile cleanup closes the log, so a profile switch reopens it. Every
+    # profile shares the one log, and appending keeps the lines from before
+    # the switch.
+    setup_logger(append=True)
     # Profile cleanup stops background generation, so a profile switch needs
     # it started again.
     _start_background_generation(processor)

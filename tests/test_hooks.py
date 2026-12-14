@@ -18,6 +18,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional, cast
 from unittest.mock import MagicMock
@@ -25,6 +26,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import src.hooks as hooks
+import src.logger as logger_module
 from src.note_proccessor import BatchResult, NoteProcessor
 
 
@@ -68,6 +70,42 @@ def test_profile_switch_restarts_local_server_and_background_generation(
         evaluator = vars(hooks)[name]
         assert evaluator is not None
         assert not evaluator.is_stopped
+
+
+def test_profile_switch_keeps_writing_the_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("IS_TEST", raising=False)
+    monkeypatch.setattr(
+        logger_module,
+        "mw",
+        SimpleNamespace(
+            addonManager=SimpleNamespace(getConfig=lambda _: {"debug": False}),
+            pm=SimpleNamespace(base=str(tmp_path)),
+        ),
+    )
+    log_path = logger_module.log_file_path()
+    monkeypatch.setattr(hooks, "ensure_local_server_started", MagicMock())
+    monkeypatch.setattr(hooks, "close_web_app", MagicMock())
+    monkeypatch.setattr(hooks, "stop_local_server", MagicMock())
+    monkeypatch.setattr(hooks, "_review_time_evaluator", None)
+    monkeypatch.setattr(hooks, "_add_time_evaluator", None)
+    on_profile_did_open = hooks.on_profile_did_open(cast(NoteProcessor, object()))
+
+    try:
+        logger_module.setup_logger()
+        on_profile_did_open()
+        hooks.logger.info("before the switch")
+        hooks.cleanup()
+        on_profile_did_open()
+        hooks.logger.info("after the switch")
+    finally:
+        logger_module.cleanup_logger()
+
+    log_text = log_path.read_text(encoding="utf-8")
+    assert "before the switch" in log_text
+    assert "Shutting down loggers" in log_text
+    assert "after the switch" in log_text
 
 
 def test_profile_cleanup_closes_open_web_app_dialog(
