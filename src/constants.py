@@ -27,6 +27,12 @@ SERVER_URL_PROD = "https://api.smart-notes.xyz"
 SERVER_URL_DEV = "http://localhost:3003"
 
 SITE_URL_PROD = "https://smart-notes.xyz"
+# Shown when another Anki process already runs Smart Notes: the two would share
+# its local server port and database.
+ALREADY_RUNNING_MESSAGE = (
+    "Smart Notes is already running in another Anki window. Close the other "
+    "Anki, then restart this one."
+)
 SITE_URL_DEV = "http://localhost:3001"
 
 # Vite dev server for the web app (`cli/sn up web`); port pinned in vite.config.ts.

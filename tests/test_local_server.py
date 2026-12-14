@@ -1317,6 +1317,41 @@ async def test_window_load_records_app_requests_until_the_event_stream_opens(
     ]
 
 
+# -- bind failure --
+
+
+async def _other_program_ping(request):
+    return web.json_response({"ok": True, "name": "other-addon"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("holder", ["smart-notes", "other"])
+async def test_bind_failure_is_reported_unless_smart_notes_holds_the_port(
+    monkeypatch, caplog, holder
+):
+    if holder == "smart-notes":
+        holder_app = _make_app()
+    else:
+        holder_app = web.Application()
+        holder_app.router.add_get("/ping", _other_program_ping)
+
+    async with TestServer(holder_app, host="127.0.0.1") as holder_server:
+        monkeypatch.setattr(
+            src.local_server, "LOCAL_SERVER_PORTS", (holder_server.port,)
+        )
+        server = _make_server()
+        bind_errors = await server._start_server()
+        with caplog.at_level(logging.INFO, logger="smart_notes"):
+            await server._report_bind_failure(bind_errors)
+        await server._runner.cleanup()
+
+    assert server.port is None
+    assert server.held_by_other_smart_notes == (holder == "smart-notes")
+    [record] = [r for r in caplog.records if "failed to bind" in r.getMessage()]
+    expected_level = logging.INFO if holder == "smart-notes" else logging.ERROR
+    assert record.levelno == expected_level
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("session_id", "status", "expected_session_id", "expected_events"),

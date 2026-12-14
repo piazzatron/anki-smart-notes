@@ -23,6 +23,7 @@ from aqt.qt import QTimer, QWebEngineProfile
 from aqt.utils import supportText
 
 from .app_state import app_state
+from .constants import ALREADY_RUNNING_MESSAGE
 from .event_bus import WebEvent
 from .local_server import (
     WindowLoad,
@@ -53,10 +54,15 @@ def _prepare_window() -> bool:
         show_message_box("Smart Notes is still starting up — try again in a moment.")
         return False
 
-    if ensure_local_server_started().port is None:
-        show_message_box(
-            "Smart Notes couldn't start its local server. Restart Anki and try again."
-        )
+    local_server = ensure_local_server_started()
+    if local_server.port is None:
+        if local_server.held_by_other_smart_notes:
+            show_message_box(ALREADY_RUNNING_MESSAGE)
+        else:
+            show_message_box(
+                "Smart Notes couldn't start its local server. Restart Anki and "
+                "try again."
+            )
         return False
 
     app_state.update_account_state()

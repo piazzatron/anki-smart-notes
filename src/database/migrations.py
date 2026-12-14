@@ -83,7 +83,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 # the import's final step, so we back up the stale partial DB, recreate the
 # profile-aware bootstrap, and run the normal legacy import.
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -94,6 +94,10 @@ from ..logger import logger
 from ..telemetry import track_event
 from . import connection
 from .legacy_config_migration import migrate_legacy_config_to_database
+
+# A migration takes seconds, so a lock older than this was left by an Anki that
+# quit or crashed mid-migration.
+STALE_LOCK_AGE = timedelta(minutes=2)
 
 
 def run_migrations() -> None:
@@ -164,6 +168,17 @@ def _apply_migrations(
         migrations = read_migrations(str(migrations_path))
         if bootstrap_only:
             migrations = migrations[:1]
+
+        # yoyo's lock is a table row, so one left behind by a crash would block
+        # every later start. A fresh one belongs to another Anki migrating now,
+        # and lock() raises LockTimeout after waiting for it.
+        stale_before = datetime.now(timezone.utc).replace(tzinfo=None) - STALE_LOCK_AGE
+        with backend.transaction():
+            backend.execute(
+                f"DELETE FROM {backend.lock_table_quoted} "
+                "WHERE datetime(ctime) < datetime(:cutoff)",
+                {"cutoff": stale_before},
+            )
 
         with backend.lock():
             pending_migrations = backend.to_apply(migrations)

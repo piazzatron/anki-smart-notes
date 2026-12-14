@@ -36,11 +36,13 @@ from anki.utils import is_mac
 from aqt import QAction, QMenu, browser, editor, gui_hooks, mw
 from aqt.browser.sidebar.item import SidebarItemType
 from aqt.qt import QKeySequence, QMenuBar, QShortcut
+from yoyo.exceptions import LockTimeout
 
 from . import addon_files
 from .add_time_evaluator import AddTimeEvaluator
 from .app_state import app_state
 from .config import config, get_install_id
+from .constants import ALREADY_RUNNING_MESSAGE
 from .database.migrations import run_migrations
 from .decks import deck_id_to_name_map
 from .event_bus import FeedbackRequested, event_bus
@@ -484,7 +486,13 @@ def on_main_window(processor: NoteProcessor):
     if not mw:
         return
 
-    run_migrations()
+    try:
+        run_migrations()
+    except LockTimeout:
+        # Another Anki is migrating the shared database: the user's setup, not a bug.
+        logger.info("Smart fields DB: another Anki process holds the migration lock")
+        show_message_box(ALREADY_RUNNING_MESSAGE)
+        return
     load_web_catalog(web_loader.catalog_folder())
 
     mw.form.menubar.addMenu(_smart_notes_menu(mw, "main"))

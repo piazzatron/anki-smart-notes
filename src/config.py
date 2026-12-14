@@ -140,9 +140,14 @@ def get_install_id() -> str:
     """A random ID for this Anki install, created on first use and kept for the
     install's lifetime. The server sends it to Amplitude as the device ID, which
     ties a signed-out install's events to the account it later signs in to."""
-    if not config.install_id:
-        config.install_id = str(uuid.uuid4())
-    return config.install_id
+    # Return what was written rather than reading it back: another Anki process
+    # rewriting the add-on's meta.json at the same moment can make the read
+    # come back empty.
+    install_id = config.install_id
+    if not install_id:
+        install_id = str(uuid.uuid4())
+        config.install_id = install_id
+    return install_id
 
 
 def bump_usage_counter() -> None:

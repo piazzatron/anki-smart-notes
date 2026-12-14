@@ -276,6 +276,9 @@ class LocalServer:
         self._bound = threading.Event()
         # The port actually bound, or None when every port was taken.
         self.port: Optional[int] = None
+        # Set once a failed bind finds Smart Notes in another Anki process
+        # answering on the first port.
+        self.held_by_other_smart_notes = False
         # The newest main window's load, for its never-loaded report.
         self.window_load: Optional[WindowLoad] = None
         # Each open window's event stream.
@@ -383,19 +386,26 @@ class LocalServer:
     async def _report_bind_failure(self, bind_errors: dict[int, OSError]) -> None:
         # Every port is taken, which breaks the window for this session.
         # Record who holds each one (this process, another Anki, or another
-        # program) so the Sentry event says why.
-        reports = [
-            f"{port}: {error} ({await self._describe_port_holders(port)})"
-            for port, error in bind_errors.items()
-        ]
-        logger.error(
+        # program) so the log says why.
+        reports: list[str] = []
+        for port, error in bind_errors.items():
+            holders, ping = await self._describe_port_holders(port)
+            if port == LOCAL_SERVER_PORTS[0] and ping.endswith(" smart-notes"):
+                self.held_by_other_smart_notes = True
+            reports.append(f"{port}: {error} (holders: {holders}; ping: {ping})")
+
+        # A second Anki running Smart Notes is the user's setup, not a bug:
+        # open_web_app tells them, so don't report it.
+        log = logger.info if self.held_by_other_smart_notes else logger.error
+        log(
             "Local server failed to bind %s on any port (pid %s): %s",
             LOCAL_SERVER_HOST,
             os.getpid(),
             "; ".join(reports),
         )
 
-    async def _describe_port_holders(self, port: int) -> str:
+    async def _describe_port_holders(self, port: int) -> tuple[str, str]:
+        """Returns who holds the port, and how it answers our /ping."""
         # Snapshot owners before probing, so the probe's own connection isn't
         # in the snapshot.
         holders: list[str] = []
@@ -459,7 +469,7 @@ class LocalServer:
         except Exception as ping_error:
             ping = type(ping_error).__name__
 
-        return f"holders: {holders[:10] or 'unknown'}; ping: {ping}"
+        return str(holders[:10] or "unknown"), ping
 
     async def _note_app_response(
         self, request: web.Request, response: web.StreamResponse

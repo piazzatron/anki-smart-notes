@@ -18,15 +18,20 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import sqlite3
+from datetime import datetime, timedelta, timezone
+from functools import partialmethod
 from pathlib import Path
 
 import pytest
 from fixtures import DECK_ID, NOTE_TYPE_ID, install_fake_anki, use_temp_sqlite
 from yoyo import read_migrations
+from yoyo.exceptions import LockTimeout
 
 from src.database import get_sqlite_backend
 from src.database.migrations import (
+    STALE_LOCK_AGE,
     apply_database_bootstrap_migrations,
+    apply_database_migrations,
     run_migrations,
 )
 from src.models.smart_fields import ChatSmartFieldSettings, TTSSmartFieldSettings
@@ -516,3 +521,32 @@ def test_run_migrations_moves_retired_google_voices_to_current_ones(
     )
     defaults = service.get_tts_defaults()
     assert (defaults.model, defaults.voice_id) == ("standard", "en-US-Standard-A")
+
+
+@pytest.mark.parametrize("lock_age", [timedelta(minutes=10), timedelta(seconds=0)])
+def test_migrations_break_only_a_stale_lock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, lock_age: timedelta
+) -> None:
+    from yoyo.backends.core.sqlite3 import SQLiteBackend
+
+    # Fail fast instead of waiting yoyo's default 10s on a live lock.
+    monkeypatch.setattr(
+        SQLiteBackend, "lock", partialmethod(SQLiteBackend.lock, timeout=0.2)
+    )
+    database_path = tmp_path / "smart_notes.sqlite3"
+    get_sqlite_backend(str(database_path))
+    with sqlite3.connect(database_path) as conn:
+        conn.execute(
+            "INSERT INTO yoyo_lock (locked, ctime, pid) VALUES (1, ?, 99999)",
+            (
+                (datetime.now(timezone.utc) - lock_age)
+                .replace(tzinfo=None)
+                .isoformat(" "),
+            ),
+        )
+
+    if lock_age > STALE_LOCK_AGE:
+        apply_database_migrations(str(database_path))
+    else:
+        with pytest.raises(LockTimeout):
+            apply_database_migrations(str(database_path))

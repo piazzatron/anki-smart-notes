@@ -18,9 +18,11 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from fixtures import FakeAddonManager
 
 
 def test_bump_usage_counter_shows_rate_dialog_for_paid_user(
@@ -48,6 +50,26 @@ def test_bump_usage_counter_shows_rate_dialog_for_paid_user(
 
     assert test_config.did_show_rate_dialog is True
     dialog.exec.assert_called_once_with()
+
+
+def test_get_install_id_returns_the_id_it_wrote_when_the_read_back_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.config
+
+    # Another Anki rewriting meta.json mid-read makes Anki fall back to the
+    # add-on's defaults, where install_id is null.
+    class TornReadAddonManager(FakeAddonManager):
+        def getConfig(self, addon_name: str) -> dict[str, Any]:
+            return {"install_id": None}
+
+    addon_manager = TornReadAddonManager()
+    monkeypatch.setattr(src.config, "mw", SimpleNamespace(addonManager=addon_manager))
+
+    install_id = src.config.get_install_id()
+
+    assert install_id
+    assert addon_manager.written_config == {"install_id": install_id}
 
 
 def test_config_writes_stand_down_once_the_addon_files_start_changing(
