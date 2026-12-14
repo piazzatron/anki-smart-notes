@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any, Optional, cast
 
 import pytest
+from aqt.qt import QObject, sip
 from fixtures import NOTE_TYPE_ID, FakeAnkiDb, use_temp_sqlite
 
 import src.hooks as hooks
@@ -584,3 +585,12 @@ def test_guide_reports_what_the_selected_note_lets_the_user_click(
         controls["field_button"],
         controls["pulsed"],
     ) == expected
+
+
+def test_browser_banner_skips_a_browser_closed_before_an_operation_finished() -> None:
+    """An operation started from the Browser can finish after the user closed it,
+    and Qt has deleted the window by then."""
+    browser = QObject()
+    sip.delete(browser)
+
+    refresh_banner(cast(Any, browser))

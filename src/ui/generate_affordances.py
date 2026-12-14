@@ -707,13 +707,16 @@ def add_generate_banner(b: Browser, on_generate: Callable[[bool], None]) -> None
 
 def refresh_banner(b: Browser) -> None:
     """Updates the Browser's banner for its selection."""
-    banner: Optional[QFrame] = b.findChild(QFrame, _BANNER_NAME)
-    # An edit saved as the Browser closes lands after its table is torn down.
+    # An edit or generation can finish after the Browser closed: its table is
+    # torn down first, then the window itself is deleted.
     if (
-        not banner
+        addon_files.changing
+        or sip.isdeleted(b)
         or getattr(b, "_closeEventHasCleanedUp", False)
-        or addon_files.changing
     ):
+        return
+    banner: Optional[QFrame] = b.findChild(QFrame, _BANNER_NAME)
+    if not banner:
         return
 
     actions = selection_actions(b.selected_cards())
