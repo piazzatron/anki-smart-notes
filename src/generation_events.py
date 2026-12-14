@@ -28,6 +28,7 @@ import aiohttp
 from anki.notes import Note
 from aqt.qt import QEvent, QObject
 
+from .addon_files import unless_changing
 from .models import GenerationSurface
 from .telemetry import track_event
 from .utils import run_on_main
@@ -153,6 +154,7 @@ def record_editor_generation(
     session.generated_at = time.monotonic()
 
 
+@unless_changing
 def on_typing(note: Note) -> None:
     """The user typed in a field: a generated one makes the session `edited`."""
     for session in _sessions.values():
@@ -164,6 +166,7 @@ def on_typing(note: Note) -> None:
             session.edited = True
 
 
+@unless_changing
 def on_editor_did_load_note(editor: Any) -> None:
     """The editor moved to another note (after Add, the Add dialog's next one)."""
     session = _sessions.get(id(editor))

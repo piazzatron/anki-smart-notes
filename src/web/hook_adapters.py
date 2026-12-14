@@ -30,6 +30,7 @@ from aqt.editor import Editor
 from aqt.main import MainWindowState
 from aqt.qt import QApplication, Qt, QTimer, QWidget
 
+from ..addon_files import unless_changing
 from ..decks import rebuild_deck_cache
 from ..event_bus import (
     BrowserSelectionChanged,
@@ -61,6 +62,7 @@ def setup_web_hooks() -> None:
         application.focusChanged.connect(on_focus_changed)
 
 
+@unless_changing
 def on_operation_did_execute(changes: OpChanges, handler: Optional[object]) -> None:
     # Note type and deck creates/renames/deletes change the names the web UI
     # renders. Smart-field writes already publish via @republish_state.
@@ -69,6 +71,7 @@ def on_operation_did_execute(changes: OpChanges, handler: Optional[object]) -> N
         event_bus.publish(StateInvalidated())
 
 
+@unless_changing
 def on_reviewer_did_answer_card(_reviewer: object, card: Card, ease: int) -> None:
     try:
         tutor_target_service.on_card_answered(card, ease)
@@ -77,6 +80,7 @@ def on_reviewer_did_answer_card(_reviewer: object, card: Card, ease: int) -> Non
         logger.warning(f"Failed to journal answered card: {e}")
 
 
+@unless_changing
 def on_reviewer_did_show_question(card: Card) -> None:
     event_bus.publish(
         ReviewerCardChanged(
@@ -86,6 +90,7 @@ def on_reviewer_did_show_question(card: Card) -> None:
     _on_reviewer_card_changed(card, new_encounter=True)
 
 
+@unless_changing
 def on_reviewer_did_show_answer(card: Card) -> None:
     _on_reviewer_card_changed(card, new_encounter=False)
 
@@ -98,12 +103,14 @@ def _on_reviewer_card_changed(card: Card, *, new_encounter: bool) -> None:
         logger.warning(f"Failed to publish reviewer card event: {e}")
 
 
+@unless_changing
 def on_state_did_change(new_state: MainWindowState, old_state: MainWindowState) -> None:
     if old_state == "review" and new_state != "review":
         event_bus.publish(ReviewerCardChanged({"note": None, "count": 0}))
         tutor_target_service.on_reviewer_closed()
 
 
+@unless_changing
 def on_browser_row_changed(browser: Browser) -> None:
     try:
         event_bus.publish(BrowserSelectionChanged(_build_selection_payload(browser)))
@@ -115,18 +122,22 @@ def on_browser_row_changed(browser: Browser) -> None:
         logger.warning(f"Failed to publish browser selection event: {e}")
 
 
+@unless_changing
 def on_editor_initialized(editor: Editor) -> None:
     tutor_target_service.register_editor(editor)
 
 
+@unless_changing
 def on_editor_note_loaded(editor: Editor) -> None:
     tutor_target_service.on_editor_loaded(editor)
 
 
+@unless_changing
 def on_add_cards_deck_changed(_deck_id: int) -> None:
     tutor_target_service.refresh()
 
 
+@unless_changing
 def on_focus_changed(old: Optional[QWidget], current: Optional[QWidget]) -> None:
     # Anki focuses the reviewer whenever it redraws the card, which the tutor's
     # own field edits (and the Smart Fields they regenerate) cause. The docked

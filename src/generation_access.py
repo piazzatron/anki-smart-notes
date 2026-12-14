@@ -23,6 +23,7 @@ from typing import Optional
 
 from aqt import QTimer
 
+from .addon_files import unless_changing
 from .app_state import (
     AppState,
     app_state,
@@ -176,5 +177,7 @@ def _schedule_cycle_end(plan: PlanInfo) -> None:
     logger.debug(f"Trial ends in {ms / 1000:.0f}s; refreshing then")
     _cycle_end_timer = QTimer()
     _cycle_end_timer.setSingleShot(True)
-    _cycle_end_timer.timeout.connect(lambda: app_state.update_account_state())
+    _cycle_end_timer.timeout.connect(
+        unless_changing(lambda: app_state.update_account_state())
+    )
     _cycle_end_timer.start(int(ms) + CYCLE_END_GRACE_MS)

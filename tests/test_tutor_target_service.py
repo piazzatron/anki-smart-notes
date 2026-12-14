@@ -1507,6 +1507,38 @@ async def test_set_suspended_says_what_it_could_not_find(
     assert suspended_card_types(suspend_collection, note) == []
 
 
+def test_the_tutor_stands_down_while_anki_replaces_the_addon_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src import addon_files
+    from src.database import connection
+    from src.web import hook_adapters
+
+    # Anki is replacing the add-on, so its database is gone.
+    opened: list[str] = []
+
+    def vanished_database() -> str:
+        opened.append("database")
+        return str(tmp_path / "replaced" / "smart_notes.sqlite3")
+
+    monkeypatch.setattr(connection, "get_database_path", vanished_database)
+    monkeypatch.setattr(addon_files, "changing", True)
+    window = fake_main_window(SimpleNamespace(decks=FakeDecks()))
+    window.isActiveWindow = lambda: True
+    monkeypatch.setattr(target_module, "mw", window)
+    monkeypatch.setattr(hook_adapters, "tutor_target_service", TutorTargetService())
+    note = TutorMockNote({"Front": "Question", "Back": "Answer"}, note_id=42)
+    editor = FakeEditor(note, EditorMode.ADD_CARDS)
+    editor.parentWindow.isActiveWindow = lambda: True
+
+    hook_adapters.on_editor_note_loaded(cast(Editor, editor))
+    hook_adapters.on_reviewer_did_show_question(
+        cast(Card, MockCard(id=99, did=7, note=note))
+    )
+
+    assert opened == []
+
+
 @pytest.mark.asyncio
 async def test_delete_notes_deletes_only_the_named_notes_and_undoes(
     suspend_collection: Any, monkeypatch: pytest.MonkeyPatch

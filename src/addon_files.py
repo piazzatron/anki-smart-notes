@@ -17,7 +17,24 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import functools
+from typing import Any, Callable, TypeVar, cast
+
+F = TypeVar("F", bound=Callable[..., Any])
+
 # Set once Anki starts replacing or deleting this add-on's files. This code stays
 # loaded until Anki restarts, but the database and web files can vanish under it,
 # so entry points from Anki's hooks and our own timers stand down until then.
 changing = False
+
+
+def unless_changing(fn: F) -> F:
+    """Wraps a hook or timer callback so it does nothing once `changing` is set."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        if changing:
+            return None
+        return fn(*args, **kwargs)
+
+    return cast(F, wrapper)

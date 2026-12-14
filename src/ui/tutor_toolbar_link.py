@@ -25,6 +25,7 @@ from aqt import gui_hooks, mw
 from aqt.toolbar import Toolbar, TopToolbar
 from aqt.webview import WebContent
 
+from ..addon_files import unless_changing
 from ..config import config
 
 LINK_ID = "smartnotes-tutor"
@@ -34,6 +35,7 @@ def install_tutor_toolbar_link(on_click: Callable[[], None]) -> None:
     """Puts a "Tutor" link just before Sync in Anki's top bar, which shows on
     every screen, review included."""
 
+    @unless_changing
     def add_link(links: list[str], toolbar: Toolbar) -> None:
         # Tutor Settings can take it out of the bar.
         if not config.tutor_in_toolbar:
