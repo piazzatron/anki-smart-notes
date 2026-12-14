@@ -165,7 +165,11 @@ stop-running-anki () {
 }
 
 launch-anki-with-logs () {
-  local SMART_NOTES_LOG="$(pwd)/smart-notes.log"
+  # The add-on writes its log to Anki's add-on logs folder in the base Anki runs
+  # with: `-b <base>` when given, else the default one.
+  local ANKI_BASE=~/Library/Application\ Support/Anki2
+  [ "${1:-}" = "-b" ] && ANKI_BASE="$2"
+  local SMART_NOTES_LOG="$ANKI_BASE/logs/addons/smart-notes/smart-notes.log"
   local ANKI_STDOUT_LOG="$(pwd)/anki-stdout.log"
   local ANKI_STDERR_LOG="$(pwd)/anki-stderr.log"
   local TAIL_PID=""
@@ -173,6 +177,7 @@ launch-anki-with-logs () {
   # `open` does not stream app stdout/stderr to this terminal directly. Route
   # those streams into ignored log files, then tail them alongside the Smart
   # Notes app log so local startup failures still show up in `cli/sn up anki --main` output.
+  mkdir -p "$(dirname "$SMART_NOTES_LOG")"
   rm -f "$SMART_NOTES_LOG" "$ANKI_STDOUT_LOG" "$ANKI_STDERR_LOG"
   touch "$SMART_NOTES_LOG" "$ANKI_STDOUT_LOG" "$ANKI_STDERR_LOG"
 

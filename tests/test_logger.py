@@ -28,18 +28,18 @@ import src.logger as logger_module
 def test_cleanup_logger_closes_log_file_handler(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    log_path = tmp_path / "smart-notes.log"
-    log_path.write_text("old log", encoding="utf-8")
-
     monkeypatch.delenv("IS_TEST", raising=False)
     monkeypatch.setattr(
         logger_module,
         "mw",
         SimpleNamespace(
-            addonManager=SimpleNamespace(getConfig=lambda _: {"debug": False})
+            addonManager=SimpleNamespace(getConfig=lambda _: {"debug": False}),
+            pm=SimpleNamespace(base=str(tmp_path)),
         ),
     )
-    monkeypatch.setattr(logger_module, "get_file_path", lambda _: str(log_path))
+    log_path = logger_module.log_file_path()
+    log_path.parent.mkdir(parents=True)
+    log_path.write_text("old log", encoding="utf-8")
 
     stream = None
     try:
@@ -64,8 +64,25 @@ def test_cleanup_logger_closes_log_file_handler(
     assert stream.closed
 
 
+def test_log_file_is_in_ankis_add_on_logs_folder_not_the_add_on_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Anki deletes the add-on folder (addons21/<module>) to update the add-on,
+    # which an open log file in it would block on Windows.
+    monkeypatch.setattr(
+        logger_module, "mw", SimpleNamespace(pm=SimpleNamespace(base=str(tmp_path)))
+    )
+
+    log_path = logger_module.log_file_path()
+
+    assert log_path.parent.parent == tmp_path / "logs" / "addons"
+    assert not log_path.is_relative_to(tmp_path / "addons21")
+
+
 def test_setup_logger_continues_when_log_file_cannot_be_opened(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     def raise_permission_error(*_args: object, **_kwargs: object) -> None:
         raise PermissionError("permission denied")
@@ -75,10 +92,10 @@ def test_setup_logger_continues_when_log_file_cannot_be_opened(
         logger_module,
         "mw",
         SimpleNamespace(
-            addonManager=SimpleNamespace(getConfig=lambda _: {"debug": False})
+            addonManager=SimpleNamespace(getConfig=lambda _: {"debug": False}),
+            pm=SimpleNamespace(base=str(tmp_path)),
         ),
     )
-    monkeypatch.setattr(logger_module, "get_file_path", lambda _: "smart-notes.log")
     monkeypatch.setattr(logger_module.logging, "FileHandler", raise_permission_error)
 
     try:

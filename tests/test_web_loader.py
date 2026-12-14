@@ -30,6 +30,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from fixtures import FREE_PLAN_VOICES
 
 import src.local_server
+from src import addon_files
 from src.models.smart_fields import TTSGenerationSettings
 from src.subscription_provider import VoiceRule
 from src.web_catalog import plan_voice
@@ -214,6 +215,32 @@ def test_after_an_update_the_window_waits_for_the_build_named_for_the_new_versio
     intro.assert_called_once()
 
 
+def test_a_download_isnt_unpacked_once_anki_starts_replacing_the_add_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    builds_dir = tmp_path / "web"
+    monkeypatch.setattr("src.web_loader.get_version", lambda: "2.29.0")
+    monkeypatch.setattr("src.web_loader.WEB_BUILDS_DIR", builds_dir)
+    monkeypatch.setattr("src.web_loader._track", lambda *_: None)
+    monkeypatch.setattr(addon_files, "changing", False)
+    zip_bytes = _build(7, "2.0.0")
+    latest = {"build": 7, "url": "zip", "sha256": hashlib.sha256(zip_bytes).hexdigest()}
+
+    async def get(url: str, **_: str) -> bytes:
+        if url != "zip":
+            return json.dumps(latest).encode()
+        # Anki starts an add-on update while the build downloads.
+        addon_files.changing = True
+        return zip_bytes
+
+    monkeypatch.setattr("src.web_loader._get", get)
+
+    WebLoader().check()
+
+    # Nothing is written into user_files, which Anki is renaming away.
+    assert not builds_dir.exists()
+
+
 def test_serving_a_build_without_catalog_files_is_reported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -242,6 +269,45 @@ def test_a_download_that_doesnt_match_its_checksum_is_never_installed(
             number=5,
             builds_dir=tmp_path,
         )
+
+    assert installed_builds(tmp_path) == []
+
+
+def _refuse_renames(monkeypatch: pytest.MonkeyPatch, times: int) -> None:
+    """Makes the first `times` renames fail as Windows does while another
+    process has a file in the folder open."""
+    real_rename = Path.rename
+    refused = 0
+
+    def rename(self: Path, target: Path) -> Path:
+        nonlocal refused
+        if refused < times:
+            refused += 1
+            raise PermissionError(13, "Access is denied")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    monkeypatch.setattr("src.web_loader.RENAME_RETRY_SEC", 0)
+
+
+def test_a_build_installs_once_a_brief_windows_file_lock_lets_go(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _refuse_renames(monkeypatch, times=3)
+
+    _install(tmp_path, 4)
+
+    assert [build.number for build in installed_builds(tmp_path)] == [4]
+    assert not (tmp_path / "4.partial").exists()
+
+
+def test_a_build_whose_folder_stays_locked_is_never_installed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _refuse_renames(monkeypatch, times=1000)
+
+    with pytest.raises(PermissionError):
+        _install(tmp_path, 4)
 
     assert installed_builds(tmp_path) == []
 

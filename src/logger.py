@@ -20,10 +20,9 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 import logging
 import os
 import sys
+from pathlib import Path
 
 from aqt import mw
-
-from .utils import get_file_path
 
 
 def setup_logger() -> None:
@@ -59,9 +58,9 @@ def setup_logger() -> None:
             # We've seen occasional reports of unwritable log files,
             # so make sure this doesn't block startup. See Sentry issue
             # 7548235574 - something do with a shared Anki folder.
-            file_handler = logging.FileHandler(
-                get_file_path("smart-notes.log"), mode="w", encoding="utf-8"
-            )
+            log_path = log_file_path()
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
         except OSError as exc:
             logger.warning(
                 "Could not open Smart Notes log file; "
@@ -78,9 +77,18 @@ def setup_logger() -> None:
         )
 
 
+def log_file_path() -> Path:
+    """Where smart-notes.log lives: Anki's own folder for add-on logs, outside
+    the add-on folder."""
+    # Anki deletes the add-on folder to update the add-on. On Windows a file in
+    # it that's open, even briefly by antivirus or another Anki, fails the
+    # delete part way and leaves a broken install, so the log lives elsewhere.
+    module = __name__.split(".", maxsplit=1)[0]
+    return Path(mw.pm.base) / "logs" / "addons" / module / "smart-notes.log"  # type: ignore
+
+
 def cleanup_logger() -> None:
-    # Windows refuses to replace/delete add-on files while a FileHandler keeps
-    # smart-notes.log open, so cleanup must close handlers, not just drop them.
+    # Close the handlers, not just drop them, so the log file isn't left open.
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()

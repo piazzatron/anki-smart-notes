@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import threading
 from types import SimpleNamespace
 from typing import Any, Optional, cast
 from unittest.mock import MagicMock
@@ -238,8 +239,28 @@ def test_cleanup_before_addon_files_change_releases_non_ui_resources(
 
     vars(hooks)["_cleanup_before_addon_files_change"]()
 
-    assert calls.count("server_stop") == 1
-    assert calls.count("logger_cleanup") == 1
+    # The log lives outside the add-on folder, so it stays open to record the
+    # update.
+    assert calls == ["server_stop"]
+
+
+def test_addon_file_replacement_waits_for_a_web_build_being_unpacked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(hooks, "stop_local_server", lambda: None)
+    monkeypatch.setattr(hooks.addon_files, "changing", False)
+    replacing = threading.Thread(
+        target=vars(hooks)["_cleanup_before_addon_files_change"]
+    )
+
+    # A check thread is unpacking a build into user_files.
+    with hooks.web_loader.installing:
+        replacing.start()
+        replacing.join(timeout=0.2)
+        assert replacing.is_alive()
+
+    replacing.join(timeout=2)
+    assert not replacing.is_alive()
 
 
 def _fake_gui_hooks(**addon_hooks: list[Any]) -> SimpleNamespace:

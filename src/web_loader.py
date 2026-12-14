@@ -32,7 +32,7 @@ from typing import Any, Optional
 
 import aiohttp
 
-from . import env
+from . import addon_files, env
 from .constants import get_server_url
 from .database import get_user_files_path
 from .logger import logger
@@ -52,6 +52,9 @@ REPO_CATALOG_DIR = Path(__file__).resolve().parents[2] / "web" / "src" / "catalo
 LOADING_PAGE = Path(__file__).parent / "web" / "loading.html"
 
 CHECK_INTERVAL_SEC = 6 * 60 * 60
+# How long install_build keeps retrying a rename that Windows refused.
+RENAME_ATTEMPTS = 10
+RENAME_RETRY_SEC = 0.5
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,18 @@ def install_build(
     shutil.rmtree(partial, ignore_errors=True)
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
         archive.extractall(partial)
-    partial.rename(builds_dir / str(number))
+
+    # On Windows, antivirus or the search indexer often opens files just
+    # written, and while one is open the folder can't be renamed (access
+    # denied). They let go within moments, so try again for a few seconds.
+    for attempt in range(RENAME_ATTEMPTS):
+        try:
+            partial.rename(builds_dir / str(number))
+            return
+        except PermissionError:
+            if attempt == RENAME_ATTEMPTS - 1:
+                raise
+            time.sleep(RENAME_RETRY_SEC)
 
 
 async def _get(url: str, **params: str) -> bytes:
@@ -151,6 +165,10 @@ class WebLoader:
         self._on_ready: list[Callable[[], None]] = []
         self._ready_lock = threading.Lock()
         self._checking = threading.Lock()
+        # Held while a build is unpacked into user_files. Before Anki replaces
+        # the add-on's files, its hook waits on this, so Anki never renames
+        # user_files away mid-unpack.
+        self.installing = threading.Lock()
         self._started = False
 
     def start(self, *, add_on_updated: bool) -> None:
@@ -189,6 +207,12 @@ class WebLoader:
         """Downloads the build our server names, if it isn't here yet. Open
         windows keep the build they have, unless they have none."""
         with self._checking:
+            # Anki is replacing or deleting the add-on's folder, user_files
+            # included. On Windows a file being written there fails Anki's
+            # rename of user_files, and a folder created there while it's away
+            # breaks the install.
+            if addon_files.changing:
+                return
             first_install = self.serving_dir is None and not installed_builds(
                 WEB_BUILDS_DIR
             )
@@ -205,13 +229,16 @@ class WebLoader:
                     stage = "download"
                     zip_bytes = asyncio.run(_get(latest["url"]))
                     stage = "install"
-                    WEB_BUILDS_DIR.mkdir(parents=True, exist_ok=True)
-                    install_build(
-                        zip_bytes=zip_bytes,
-                        sha256=latest["sha256"],
-                        number=latest["build"],
-                        builds_dir=WEB_BUILDS_DIR,
-                    )
+                    with self.installing:
+                        if addon_files.changing:
+                            return
+                        WEB_BUILDS_DIR.mkdir(parents=True, exist_ok=True)
+                        install_build(
+                            zip_bytes=zip_bytes,
+                            sha256=latest["sha256"],
+                            number=latest["build"],
+                            builds_dir=WEB_BUILDS_DIR,
+                        )
                     _track(
                         "web_app_downloaded",
                         {
@@ -230,8 +257,12 @@ class WebLoader:
                 )
                 # Without a build to serve the window can't open, so it's an
                 # error; otherwise the window still works with the one on disk.
-                if self.serving_dir is None and not self._choose(
-                    installed_builds(WEB_BUILDS_DIR)
+                # A file Windows kept locked past install_build's retries is the
+                # machine's doing, not a bug: the next check tries again.
+                if (
+                    self.serving_dir is None
+                    and not self._choose(installed_builds(WEB_BUILDS_DIR))
+                    and not isinstance(e, PermissionError)
                 ):
                     logger.error(f"Couldn't download the web app ({stage}): {e}")
                 else:

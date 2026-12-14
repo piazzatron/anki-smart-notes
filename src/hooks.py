@@ -722,8 +722,9 @@ def on_addons_dialog_will_delete_addons(_: Any, packages: Sequence[str]) -> None
 def _cleanup_before_addon_files_change() -> None:
     # Anki updates loaded add-ons in-process. On Windows, open files under the
     # add-on folder can block user_files backup or package deletion, leaving a
-    # partial install. This hook runs on Anki's installer thread, so keep it to
-    # non-UI resources instead of calling full profile-close cleanup.
+    # partial install (the log lives outside it, so it stays open). This hook
+    # runs on Anki's installer thread, so keep it to non-UI resources instead of
+    # calling full profile-close cleanup.
     addon_files.changing = True
     logger.info("Preparing Smart Notes for add-on file replacement")
 
@@ -737,8 +738,11 @@ def _cleanup_before_addon_files_change() -> None:
     logger.info("Stopping Smart Notes local server before add-on file replacement")
     stop_local_server()
 
-    logger.info("Closing Smart Notes log handlers before add-on file replacement")
-    cleanup_logger()
+    # A web build being unpacked holds files open in user_files, which Anki
+    # renames away next. Checks see `changing` now, so this waits only for an
+    # unpack that had already started.
+    with web_loader.installing:
+        pass
 
 
 def _is_current_addon_package(package: str) -> bool:
