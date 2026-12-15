@@ -91,6 +91,26 @@ def test_production_web_app_url_uses_effective_locale(
     )
 
 
+def test_production_tutor_url_carries_the_locale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without it the Tutor window falls back to English, starter quick actions
+    # included, whatever Anki's language.
+    monkeypatch.setattr(
+        local_server,
+        "_local_server",
+        SimpleNamespace(session_token="session-token", port=51234),
+    )
+    monkeypatch.setattr(local_server.env, "environment", "PROD")
+    monkeypatch.setattr(local_server, "config", SimpleNamespace(language="auto"))
+    monkeypatch.setattr(local_server.lang, "current_lang", "es")
+
+    assert local_server.tutor_url() == (
+        "http://127.0.0.1:51234/app?token=session-token"
+        "&locale=es&ankiLocale=es&screen=tutor"
+    )
+
+
 def test_open_web_app_refreshes_account(monkeypatch: pytest.MonkeyPatch) -> None:
     account_state = MagicMock()
     opener = MagicMock()

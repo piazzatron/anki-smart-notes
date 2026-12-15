@@ -182,9 +182,7 @@ def no_smart_fields_url(note_type_id: int) -> str:
 
 
 def tutor_url() -> str:
-    if env.environment == "DEV" and not web_loader.served_in_dev:
-        return f"{WEB_APP_DEV_URL}?screen=tutor"
-    return f"{_app_base_url()}&screen=tutor"
+    return web_app_url("tutor")
 
 
 def _app_base_url() -> str:
