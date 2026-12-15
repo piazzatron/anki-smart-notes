@@ -1612,3 +1612,67 @@ async def test_anki_history_reads_the_open_profile_and_every_other(
         "firstSyncedReviewAt": 5_000,
         "syncSignedIn": True,
     }
+
+
+def _start_server_on_free_port(monkeypatch):
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setattr(src.local_server, "LOCAL_SERVER_PORTS", (port,))
+    server = _make_server()
+    server.start()
+    assert server.port == port
+    return server
+
+
+def _open_event_stream(server):
+    import socket
+
+    stream = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+    stream.sendall(
+        f"GET /api/events?token={server.session_token} HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{server.port}\r\n\r\n".encode()
+    )
+    assert stream.recv(4096).startswith(b"HTTP/1.1 200")
+    return stream
+
+
+def test_stop_returns_promptly_with_an_open_event_stream(monkeypatch):
+    import threading
+    import time
+
+    # The main thread is stuck in stop(), so the stream's state snapshot
+    # never gets its main-thread hop.
+    main_thread_free = threading.Event()
+
+    def blocked_main_thread(fn):
+        main_thread_free.wait(10)
+        raise RuntimeError("main thread was busy")
+
+    monkeypatch.setattr(src.local_server, "_run_on_main_sync", blocked_main_thread)
+    server = _start_server_on_free_port(monkeypatch)
+    stream = _open_event_stream(server)
+    try:
+        started = time.monotonic()
+        server.stop()
+        assert time.monotonic() - started < 3
+    finally:
+        main_thread_free.set()
+        stream.close()
+
+
+def test_stop_logs_and_returns_when_shutdown_times_out(monkeypatch, caplog):
+    import threading
+
+    monkeypatch.setattr(src.local_server, "STOP_TIMEOUT_SECONDS", 0.2)
+    server = _start_server_on_free_port(monkeypatch)
+    loop_free = threading.Event()
+    server._loop.call_soon_threadsafe(loop_free.wait, 10)
+    try:
+        with caplog.at_level(logging.WARNING, logger=src.local_server.logger.name):
+            server.stop()
+        assert "didn't shut down within 0.2s" in caplog.text
+    finally:
+        loop_free.set()

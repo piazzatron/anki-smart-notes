@@ -113,6 +113,9 @@ from .web_loader import LOADING_PAGE, web_loader
 # WSL port reservations also land.
 LOCAL_SERVER_PORTS = (24766, 8766)
 LOCAL_SERVER_HOST = "127.0.0.1"
+# How long stop() waits for the server to shut down before profile close
+# moves on without it.
+STOP_TIMEOUT_SECONDS = 5
 
 _local_server: Optional["LocalServer"] = None
 
@@ -320,7 +323,19 @@ class LocalServer:
             future = asyncio.run_coroutine_threadsafe(
                 self._runner.cleanup(), self._loop
             )
-            future.result(timeout=5)
+            try:
+                future.result(timeout=STOP_TIMEOUT_SECONDS)
+            except concurrent.futures.TimeoutError:
+                # The rest of profile close must still run. The loop thread is
+                # a daemon, and a server that still holds its port only makes
+                # the next one bind the fallback port.
+                logger.warning(
+                    "Local server didn't shut down within %ss "
+                    "(server thread alive: %s, loop running: %s)",
+                    STOP_TIMEOUT_SECONDS,
+                    self._thread is not None and self._thread.is_alive(),
+                    self._loop.is_running(),
+                )
         if self._loop:
             self._loop.call_soon_threadsafe(self._loop.stop)
 
@@ -363,16 +378,15 @@ class LocalServer:
         """Binds the first free port in LOCAL_SERVER_PORTS.
 
         Returns the bind error of each port it couldn't take."""
-        runner = web.AppRunner(self._build_app())
+        # Short shutdown timeout: open SSE streams never finish on their own
+        # and would otherwise hold graceful shutdown for 60s.
+        runner = web.AppRunner(self._build_app(), shutdown_timeout=0.5)
         self._runner = runner
         await runner.setup()
 
         bind_errors: dict[int, OSError] = {}
         for port in LOCAL_SERVER_PORTS:
-            # Short shutdown timeout: open SSE streams never finish on their
-            # own and would otherwise hold graceful shutdown for 60s while
-            # stop() only waits 5.
-            site = web.TCPSite(runner, LOCAL_SERVER_HOST, port, shutdown_timeout=0.5)
+            site = web.TCPSite(runner, LOCAL_SERVER_HOST, port)
             try:
                 await site.start()
             except OSError as e:
