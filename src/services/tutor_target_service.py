@@ -49,7 +49,6 @@ from ..api_client import (
     UserDisplayableError,
 )
 from ..app_state import is_capacity_remaining_or_legacy
-from ..config import config
 from ..constants import GLOBAL_DECK_ID
 from ..dag import generate_fields_dag
 from ..event_bus import ActiveTargetChanged, event_bus
@@ -74,7 +73,6 @@ from ..web.dto.models import (
     TutorTargetDto,
     TutorUpdateFieldRequest,
 )
-from . import settings_service
 from .smart_field_service import smart_field_service
 from .tutor_journal import tutor_journal
 from .tutor_settings_service import tutor_settings_service
@@ -148,14 +146,6 @@ class TutorTargetService:
                 "message": message,
             }
         )
-
-    def offer_web_search_note(self, session_id: str, call_id: str) -> None:
-        """Puts, once, the note that web searches cost much more on the card
-        asking about search `call_id`."""
-        if config.did_see_tutor_web_search_note:
-            return
-        self.journal(session_id, {"type": "web_search_note", "callId": call_id})
-        settings_service.mark_tutor_web_search_note_seen()
 
     def _on_fields_generated(self, note: Note, fields: list[str]) -> None:
         """Notes in the tutor's conversation when Smart Fields fill in on its card."""

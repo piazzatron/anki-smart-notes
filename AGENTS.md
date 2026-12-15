@@ -12,3 +12,6 @@ Read @README.md and @ARCHITECTURE.md before working here: they cover what the ad
 
 # Creating New Files
 - Every new file starts with the GPL license header: copy lines 1–18 of [`__init__.py`](__init__.py).
+
+# The store
+- The `store` table (`src/services/store_service.py`) belongs to the web UI: the add-on keeps each key's JSON value and returns it in state. Never read a key, validate a value or add a default for one in Python. A value Python needs to act on is a typed setting instead.

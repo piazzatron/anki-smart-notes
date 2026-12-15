@@ -313,8 +313,11 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
         MagicMock(auth_token="jwt-from-plugin-config"),
     )
     monkeypatch.setattr(src.local_server, "get_times_used", lambda: 3)
+    monkeypatch.setattr(
+        src.local_server.store_service, "get_store", lambda: {"tipSeen": True}
+    )
     monkeypatch.setattr(dto, "build_state", build_state)
-    monkeypatch.setattr(dto, "build_settings", lambda _smart_fields: fake_settings)
+    monkeypatch.setattr(dto, "build_settings", lambda: fake_settings)
     monkeypatch.setattr(dto, "build_tutor_prompts", list)
     monkeypatch.setattr(
         dto, "build_tutor_settings", lambda: {"responseLanguage": "auto"}
@@ -354,6 +357,7 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
             tutor_settings={"responseLanguage": "auto"},
             tutor_instructions=fake_instructions,
             tutor_excluded_fields=[],
+            store={"tipSeen": True},
             app_version="2.23.9",
             install_id="test-install-id",
         )

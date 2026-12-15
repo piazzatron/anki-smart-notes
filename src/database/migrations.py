@@ -94,6 +94,7 @@ from ..logger import logger
 from ..telemetry import track_event
 from . import connection
 from .legacy_config_migration import migrate_legacy_config_to_database
+from .legacy_flags_migration import migrate_legacy_flags_to_store
 
 # A migration takes seconds, so a lock older than this was left by an Anki that
 # quit or crashed mid-migration.
@@ -105,6 +106,7 @@ def run_migrations() -> None:
     _recover_legacy_import_pending_unprofiled_schema()
     migrate_legacy_config_to_database()
     apply_database_migrations()
+    migrate_legacy_flags_to_store()
 
 
 def _recover_legacy_import_pending_unprofiled_schema() -> None:

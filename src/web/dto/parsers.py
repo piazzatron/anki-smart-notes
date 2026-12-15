@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Any, cast
 from anki.cards import CardId
 from anki.decks import DeckId
 
-from ...config import config
 from ...models.smart_fields import (
     ChatGenerationSettings,
     ChatSmartFieldSettings,
@@ -85,7 +84,6 @@ from .models import (
     TutorHistoryPayload,
     TutorHistoryRequest,
     TutorInstructionsDto,
-    TutorOfferWebSearchNotePayload,
     TutorPromptsPayload,
     TutorRegenerateFieldsPayload,
     TutorRegenerateFieldsRequest,
@@ -187,9 +185,6 @@ def parse_generation_defaults(payload: dict[str, Any]) -> GenerationDefaults:
 
 def parse_settings(payload: dict[str, Any]) -> Settings:
     raw = cast(SettingsDto, payload)
-    # Web builds that don't send it keep what's set.
-    dismissed_tip = raw.get("didDismissTutorSmartFieldTip")
-    one_deck_note = raw.get("didSeeOneDeckNote")
     return Settings(
         generate_at_review=raw["generateAtReview"],
         generate_on_add=raw["generateOnAdd"],
@@ -198,20 +193,7 @@ def parse_settings(payload: dict[str, Any]) -> Settings:
         legacy_openai_key=raw["legacyOpenAiKey"],
         legacy_openai_model=raw["legacyOpenAiModel"],
         legacy_openai_host=raw["legacyOpenAiHost"],
-        did_dismiss_review_prompt=raw["didDismissReviewPrompt"],
-        did_dismiss_discord_prompt=raw["didDismissDiscordPrompt"],
         did_see_free_plan_welcome=raw["didSeeFreePlanWelcome"],
-        did_see_generated_prompt_tip=raw["didSeeGeneratedPromptTip"],
-        did_dismiss_tutor_smart_field_tip=(
-            config.did_dismiss_tutor_smart_field_tip
-            if dismissed_tip is None
-            else dismissed_tip
-        ),
-        did_see_tutor_web_search_note=raw["didSeeTutorWebSearchNote"],
-        did_see_one_deck_note=(
-            config.did_see_one_deck_note if one_deck_note is None else one_deck_note
-        ),
-        prefers_writing_prompts=raw["prefersWritingPrompts"],
     )
 
 
@@ -456,12 +438,6 @@ def parse_tutor_add_note(payload: dict[str, Any]) -> TutorAddNoteRequest:
 
 def parse_tutor_append(payload: dict[str, Any]) -> TutorAppendPayload:
     return cast(TutorAppendPayload, payload)
-
-
-def parse_tutor_offer_web_search_note(
-    payload: dict[str, Any],
-) -> TutorOfferWebSearchNotePayload:
-    return cast(TutorOfferWebSearchNotePayload, payload)
 
 
 def parse_tutor_set_docked(payload: dict[str, Any]) -> bool:

@@ -60,19 +60,7 @@ class Config:
     auth_token: Optional[str]
     install_id: Optional[str]
     legacy_support: Optional[bool]
-    did_dismiss_review_prompt: bool
-    did_dismiss_discord_prompt: bool
     did_see_free_plan_welcome: bool
-    did_see_generated_prompt_tip: bool
-    # The tutor's one-time tip that a Smart Field could fill this in automatically.
-    did_dismiss_tutor_smart_field_tip: bool
-    # The tutor's one-time note, on its first web search card, that searches cost much more.
-    did_see_tutor_web_search_note: bool
-    # The field editor's one-time note on what a Smart Field for one deck does.
-    did_see_one_deck_note: bool
-    # The prompt mode new text and image fields open in: the one last saved with.
-    # None until set (see build_settings).
-    prefers_writing_prompts: Optional[bool]
 
     # Dialogs / Migrations
     did_show_chained_error_dialog: bool

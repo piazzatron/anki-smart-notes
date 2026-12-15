@@ -68,7 +68,7 @@ from .feature_flags import flags
 from .logger import logger
 from .review_claim import get_review_claim_state, send_review_claim
 from .sentry import sentry
-from .services import auth_service, settings_service
+from .services import auth_service, settings_service, store_service
 from .services.anki_history_service import open_profile_history, read_history
 from .services.notes_service import (
     deck_card_counts,
@@ -674,11 +674,12 @@ class LocalServer:
                 server_unreachable=app_state.server_unreachable,
                 feature_flags=flags,
                 times_used=get_times_used(),
-                settings=dto.build_settings(smart_fields),
+                settings=dto.build_settings(),
                 tutor_prompts=dto.build_tutor_prompts(),
                 tutor_settings=dto.build_tutor_settings(),
                 tutor_instructions=dto.build_tutor_instructions(),
                 tutor_excluded_fields=dto.build_tutor_excluded_fields(),
+                store=store_service.get_store(),
                 app_version=get_version(),
                 install_id=get_install_id(),
             )
@@ -883,6 +884,10 @@ def _run_save_tts_defaults(payload: dict[str, Any]) -> None:
 
 def _run_save_settings(payload: dict[str, Any]) -> None:
     settings_service.save_settings(dto.parse_settings(payload))
+
+
+def _run_store_set(payload: dict[str, Any]) -> None:
+    store_service.set_values(payload["values"])
 
 
 def _run_save_tutor_settings(payload: dict[str, Any]) -> None:
@@ -1182,11 +1187,6 @@ def _run_tutor_append(payload: dict[str, Any]) -> dto.TutorRecordDto:
     return tutor_target_service.journal(append["sessionId"], append["message"])
 
 
-def _run_tutor_offer_web_search_note(payload: dict[str, Any]) -> None:
-    offer = dto.parse_tutor_offer_web_search_note(payload)
-    tutor_target_service.offer_web_search_note(offer["sessionId"], offer["callId"])
-
-
 async def _run_tutor_history(payload: dict[str, Any]) -> dto.TutorHistoryDto:
     request = dto.parse_tutor_history(payload)
     return tutor_journal.history(request.limit, request.cursor)
@@ -1317,6 +1317,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "defaults.image.save": _run_save_image_defaults,
     "defaults.tts.save": _run_save_tts_defaults,
     "settings.save": _run_save_settings,
+    "store.set": _run_store_set,
     "prompts.generate": _run_generate_prompt,
     "prompts.suggest": _run_suggest_prompt,
     "prompts.test": _run_test_prompt,
@@ -1364,7 +1365,6 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.renameField": _run_tutor_rename_field,
     "tutor.editCardTemplate": _run_tutor_edit_card_template,
     "tutor.append": _run_tutor_append,
-    "tutor.offerWebSearchNote": _run_tutor_offer_web_search_note,
     "tutor.addPrompt": _run_add_tutor_prompt,
     "tutor.history": _run_tutor_history,
     "tutor.clear": _run_tutor_clear,

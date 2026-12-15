@@ -102,6 +102,7 @@ def build_state(
     tutor_settings: TutorSettingsDto,
     tutor_instructions: TutorInstructionsDto,
     tutor_excluded_fields: list[ExcludedFieldsDto],
+    store: dict[str, Any],
     app_version: str,
     install_id: str,
 ) -> StateDto:
@@ -148,6 +149,7 @@ def build_state(
         tutorSettings=tutor_settings,
         tutorInstructions=tutor_instructions,
         tutorExcludedFields=tutor_excluded_fields,
+        store=store,
     )
 
 
@@ -174,15 +176,8 @@ def build_generation_defaults(defaults: GenerationDefaults) -> GenerationDefault
     )
 
 
-def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
+def build_settings() -> SettingsDto:
     """Build the web settings projection from the persisted Anki config."""
-    # New text and image fields open in the prompt mode the user last saved with.
-    # Before any save, someone who already has such fields wrote their prompts by
-    # hand (Describe it came later); a new user starts on Describe it.
-    if config.prefers_writing_prompts is None:
-        config.prefers_writing_prompts = any(
-            field.field_type in ("chat", "image") for field in smart_fields
-        )
     return SettingsDto(
         generateAtReview=config.generate_at_review,
         generateOnAdd=config.generate_on_add,
@@ -192,14 +187,7 @@ def build_settings(smart_fields: list[SmartField]) -> SettingsDto:
         legacyOpenAiKey=config.openai_api_key,
         legacyOpenAiModel=config.legacy_openai_model,
         legacyOpenAiHost=config.openai_endpoint,
-        didDismissReviewPrompt=config.did_dismiss_review_prompt,
-        didDismissDiscordPrompt=config.did_dismiss_discord_prompt,
         didSeeFreePlanWelcome=config.did_see_free_plan_welcome,
-        didSeeGeneratedPromptTip=config.did_see_generated_prompt_tip,
-        didDismissTutorSmartFieldTip=config.did_dismiss_tutor_smart_field_tip,
-        didSeeTutorWebSearchNote=config.did_see_tutor_web_search_note,
-        didSeeOneDeckNote=config.did_see_one_deck_note,
-        prefersWritingPrompts=config.prefers_writing_prompts,
         tutorDocked=config.tutor_docked,
         tutorInToolbar=config.tutor_in_toolbar,
     )

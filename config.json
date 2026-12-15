@@ -22,12 +22,5 @@
   "did_show_premium_tts_dialog": false,
   "did_click_rate_link": false,
   "did_migrate_smart_fields_to_sqlite": false,
-  "did_dismiss_review_prompt": false,
-  "did_dismiss_discord_prompt": false,
-  "did_see_free_plan_welcome": false,
-  "did_see_generated_prompt_tip": false,
-  "did_dismiss_tutor_smart_field_tip": false,
-  "did_see_tutor_web_search_note": false,
-  "did_see_one_deck_note": false,
-  "prefers_writing_prompts": null
+  "did_see_free_plan_welcome": false
 }

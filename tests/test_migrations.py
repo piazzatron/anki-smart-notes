@@ -59,6 +59,10 @@ def test_run_migrations_imports_legacy_config_after_bootstrap(
         "src.database.migrations._recover_legacy_import_pending_unprofiled_schema",
         lambda: calls.append("schema_check"),
     )
+    monkeypatch.setattr(
+        "src.database.migrations.migrate_legacy_flags_to_store",
+        lambda: calls.append("legacy_flags"),
+    )
 
     run_migrations()
 
@@ -67,6 +71,7 @@ def test_run_migrations_imports_legacy_config_after_bootstrap(
         "schema_check",
         "legacy_config",
         "database",
+        "legacy_flags",
     ]
 
 

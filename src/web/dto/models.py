@@ -90,16 +90,7 @@ class SettingsDto(TypedDict):
     legacyOpenAiKey: str | None
     legacyOpenAiModel: str
     legacyOpenAiHost: str | None
-    didDismissReviewPrompt: bool
-    didDismissDiscordPrompt: bool
     didSeeFreePlanWelcome: bool
-    didSeeGeneratedPromptTip: bool
-    # Web builds older than the add-on that added it don't send it.
-    didDismissTutorSmartFieldTip: NotRequired[bool]
-    didSeeTutorWebSearchNote: bool
-    # Web builds older than the add-on that added it don't send it.
-    didSeeOneDeckNote: NotRequired[bool]
-    prefersWritingPrompts: bool
     # Written by tutor.setDocked and tutor.setInToolbar, not settings.save.
     tutorDocked: bool
     tutorInToolbar: bool
@@ -189,6 +180,8 @@ class StateDto(TypedDict):
     tutorInstructions: TutorInstructionsDto
     # Fields left out of the tutor's card context, per note type.
     tutorExcludedFields: list[ExcludedFieldsDto]
+    # The web app's own key -> JSON value store for the open profile.
+    store: dict[str, Any]
 
 
 class NoteCardDto(TypedDict):
@@ -562,11 +555,6 @@ class TutorSetDockedPayload(TypedDict):
 
 class TutorSetInToolbarPayload(TypedDict):
     inToolbar: bool
-
-
-class TutorOfferWebSearchNotePayload(TypedDict):
-    sessionId: str
-    callId: str
 
 
 @dataclass(frozen=True)

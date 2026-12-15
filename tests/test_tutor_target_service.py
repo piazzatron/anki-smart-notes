@@ -704,28 +704,6 @@ def test_appended_messages_get_their_encounters_metadata(
     ) == (None, None, None, None)
 
 
-def test_the_web_search_note_goes_on_the_first_search_card_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from src.services import settings_service
-
-    config = SimpleNamespace(did_see_tutor_web_search_note=False)
-    monkeypatch.setattr(target_module, "config", config)
-    monkeypatch.setattr(settings_service, "config", config)
-    journal = TutorJournal()
-    monkeypatch.setattr(target_module, "tutor_journal", journal)
-    service = TutorTargetService()
-
-    service.offer_web_search_note("encounter", "call_1")
-    service.offer_web_search_note("encounter", "call_2")
-
-    records = journal.history(limit=10, cursor=None)["records"]
-    assert [record["message"] for record in records] == [
-        {"type": "web_search_note", "callId": "call_1"}
-    ]
-    assert config.did_see_tutor_web_search_note is True
-
-
 def test_editing_mid_review_keeps_the_tutor_on_the_reviewed_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
