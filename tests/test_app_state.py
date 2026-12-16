@@ -64,6 +64,33 @@ def test_account_refresh_logs_network_failures_below_error(
     assert len(info_logs) == (1 if is_expected else 0)
 
 
+def test_account_refresh_signs_out_a_rejected_token_without_an_error(monkeypatch):
+    config = types.SimpleNamespace(auth_token="token-of-a-deleted-account")
+    error_logs = []
+
+    def fail_refresh(op, on_success, on_failure, **kwargs):
+        on_failure(
+            aiohttp.ClientResponseError(
+                request_info=types.SimpleNamespace(real_url="https://server.test/user"),
+                history=(),
+                status=401,
+            )
+        )
+
+    monkeypatch.setattr(src.app_state, "config", config)
+    monkeypatch.setattr(
+        src.app_state, "run_async_in_background_with_sentry", fail_refresh
+    )
+    monkeypatch.setattr(src.app_state.logger, "error", error_logs.append)
+
+    manager = AppStateManager()
+    manager.update_account_state()
+
+    assert config.auth_token is None
+    assert manager.state["status"] == "UNAUTHENTICATED"
+    assert error_logs == []
+
+
 def test_retry_failed_refresh_recovers_from_a_failed_startup_refresh(monkeypatch):
     now = [1000.0]
     responses = [TimeoutError(), {"plan": {"planType": "paid"}, "email": "a@b.c"}]

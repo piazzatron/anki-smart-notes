@@ -22,9 +22,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Literal, Optional, TypedDict, Union
 
-import aiohttp
-
-from .api_client import NETWORK_ERRORS
+from .api_client import NETWORK_ERRORS, is_signed_out
 from .config import config
 from .event_bus import StateInvalidated, event_bus
 from .logger import logger
@@ -147,13 +145,10 @@ class AppStateManager:
                 logger.info(
                     f"Network error getting new status: {type(exc).__name__}: {exc}"
                 )
-            else:
-                logger.error(
-                    f"Got failure getting new status: {type(exc).__name__}: {exc}"
-                )
-            # Self-heal: a stale/invalid token blocks the signin UI's logout
-            # button. Clear it so the user can re-auth without manual steps.
-            if isinstance(exc, aiohttp.ClientResponseError) and exc.status == 401:
+            elif is_signed_out(exc):
+                # Self-heal: a token the server rejects (its account was
+                # deleted, say) blocks the signin UI's logout button. Clear it
+                # so the user can re-auth without manual steps.
                 logger.info("Auth token rejected by server, clearing")
                 config.auth_token = None
                 self._state.update(
@@ -162,6 +157,10 @@ class AppStateManager:
                         "plan": None,
                         "email": None,
                     }
+                )
+            else:
+                logger.error(
+                    f"Got failure getting new status: {type(exc).__name__}: {exc}"
                 )
 
         def on_new_status(status: Optional[UserStatus]) -> None:

@@ -94,6 +94,13 @@ NETWORK_ERRORS = (
     aiohttp.ClientPayloadError,
 )
 
+
+def is_signed_out(error: Optional[BaseException]) -> bool:
+    """Whether the server rejected the add-on's token (a 401), say because its
+    account was deleted. Expected: the account refresh signs the add-on out."""
+    return isinstance(error, aiohttp.ClientResponseError) and error.status == 401
+
+
 NETWORK_ERROR_MESSAGE = "Smart Notes couldn't reach its server. Check your internet connection and try again."
 
 

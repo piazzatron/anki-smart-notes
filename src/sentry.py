@@ -31,7 +31,12 @@ from typing import TYPE_CHECKING, Any, Optional
 from aqt import mw
 
 from . import env
-from .api_client import NETWORK_ERRORS, OutOfCreditsError, UserDisplayableError
+from .api_client import (
+    NETWORK_ERRORS,
+    OutOfCreditsError,
+    UserDisplayableError,
+    is_signed_out,
+)
 from .config import config
 from .logger import logger
 from .tasks import run_async_in_background
@@ -172,15 +177,13 @@ class Sentry:
                 # user actions can explain them, while passive refreshes stay quiet.
                 raise
             except Exception as e:
-                if is_production():
-                    logger.debug(f"Sentry: capturing exception {e}")
-
-                    self.capture_exception(e)
-                    if show_error:
-                        self._show_error_message(e)
+                if not is_production() or is_signed_out(e):
                     raise
-                else:
-                    raise e
+                logger.debug(f"Sentry: capturing exception {e}")
+                self.capture_exception(e)
+                if show_error:
+                    self._show_error_message(e)
+                raise
 
         return wrapped
 

@@ -22,7 +22,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 import json
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from uuid import uuid4
 
 import aiohttp
@@ -80,6 +80,14 @@ def test_captured_exceptions_keep_stack_without_local_credentials(
             ),
             False,
         ),
+        (
+            aiohttp.ClientResponseError(
+                request_info=SimpleNamespace(real_url="https://server.test/user"),  # type: ignore[arg-type]
+                history=(),
+                status=401,
+            ),
+            False,
+        ),
     ],
     ids=[
         "unexpected",
@@ -87,6 +95,7 @@ def test_captured_exceptions_keep_stack_without_local_credentials(
         "offline",
         "truncated-body",
         "user-displayable",
+        "signed-out",
     ],
 )
 @pytest.mark.asyncio
