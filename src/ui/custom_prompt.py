@@ -41,7 +41,6 @@ from aqt import (
 
 from ..api_client import DailyCardLimitError, UserDisplayableError
 from ..app_state import allowed_voices, is_capacity_remaining
-from ..event_bus import UpgradeRequested
 from ..field_resolver import field_resolver
 from ..generation_access import open_daily_limit_upgrade_ui
 from ..image_provider import ImageResponse
@@ -57,7 +56,7 @@ from ..utils.notes_utils import (
     get_note_type_id,
     get_valid_fields_for_prompt,
 )
-from ..web_app import open_web_app
+from ..web_app import open_window
 from ..web_catalog import is_voice_allowed
 from .chat_options import ChatOptions
 from .image_displayer import ImageDisplayer
@@ -443,7 +442,7 @@ class CustomTTSPrompt(CustomPrompt):
         # Google Standard voice) opens the upgrade sheet instead.
         if not is_voice_allowed(voice, allowed_voices()):
             self._close_for_upgrade(
-                lambda: open_web_app(request=UpgradeRequested("voice"))
+                lambda: open_window("upgrade", {"feature": "voice"})
             )
             return
 

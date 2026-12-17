@@ -31,12 +31,11 @@ from .app_state import (
     is_free_plan,
 )
 from .config import config
-from .event_bus import UpgradeRequested
 from .generation_events import SkipReason, track_skipped
 from .logger import logger
 from .models import GenerationSurface
 from .subscription_provider import PlanInfo
-from .web_app import open_web_app
+from .web_app import open_window
 
 
 def needs_free_plan_opt_in() -> bool:
@@ -50,7 +49,7 @@ def ensure_generation_available(surface: Optional[GenerationSurface] = None) -> 
     With the surface the user generated from, a rejection sends generation_skipped."""
     reason: SkipReason
     if needs_free_plan_opt_in():
-        open_web_app()
+        open_window()
         reason = "free_plan_lock"
     elif is_capacity_remaining_or_legacy():
         return True
@@ -71,7 +70,7 @@ def ensure_paid_feature_available(
     if not is_free_plan():
         return True
 
-    open_web_app(request=UpgradeRequested(feature))
+    open_window("upgrade", {"feature": feature})
     if surface:
         track_skipped("free_plan_lock", surface)
     return False
@@ -80,11 +79,11 @@ def ensure_paid_feature_available(
 def open_daily_limit_upgrade_ui() -> None:
     """A free user reached today's note cap. Opening Smart Notes refreshes the
     account, so the UI shows the new count under the upgrade sheet."""
-    open_web_app(request=UpgradeRequested("dailyLimit"))
+    open_window("upgrade", {"feature": "dailyLimit"})
 
 
 def open_generation_blocked_ui() -> None:
-    open_web_app()
+    open_window()
 
 
 def refresh_account_if_trial_ended(
@@ -102,7 +101,7 @@ def refresh_account_if_trial_ended(
     def on_updated(_: AppState) -> None:
         if needs_free_plan_opt_in():
             if open_screen:
-                open_web_app()
+                open_window()
         elif otherwise:
             otherwise()
 
@@ -117,10 +116,10 @@ def refresh_account_quietly() -> None:
 
 def refresh_account_after_generation_rejected() -> None:
     """Refresh stale account data before deciding whether to open the account UI."""
-    app_state.update_account_state(on_updated=_open_web_app_if_still_blocked)
+    app_state.update_account_state(on_updated=_open_window_if_still_blocked)
 
 
-def _open_web_app_if_still_blocked(_: AppState) -> None:
+def _open_window_if_still_blocked(_: AppState) -> None:
     ensure_generation_available()
 
 
@@ -155,7 +154,7 @@ def _on_account_changed() -> None:
     if _trial_end_opened or not _trial_is_over():
         return
     _trial_end_opened = True
-    open_web_app()
+    open_window()
 
 
 def _schedule_cycle_end(plan: PlanInfo) -> None:

@@ -23,11 +23,6 @@ from ..config import config
 from ..logger import logger
 from ..utils import get_version, load_file
 
-# The tutor intro's own window, and the takeover the main window opens on
-# after a minor update.
-TUTOR_INTRO_SCREEN = "tutor-intro"
-WHATS_NEW_SCREEN = "whats-new"
-
 
 def _parse_changelog() -> list[tuple[str, list[str]]]:
     changelog = load_file("changelog.md")

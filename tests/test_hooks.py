@@ -52,7 +52,7 @@ def test_profile_switch_restarts_local_server_and_background_generation(
 ) -> None:
     ensure_started = MagicMock()
     monkeypatch.setattr(hooks, "ensure_local_server_started", ensure_started)
-    monkeypatch.setattr(hooks, "close_web_app", MagicMock())
+    monkeypatch.setattr(hooks, "app_windows", MagicMock())
     monkeypatch.setattr(hooks, "stop_local_server", MagicMock())
     monkeypatch.setattr(hooks, "_review_time_evaluator", None)
     monkeypatch.setattr(hooks, "_add_time_evaluator", None)
@@ -86,7 +86,7 @@ def test_profile_switch_keeps_writing_the_log(
     )
     log_path = logger_module.log_file_path()
     monkeypatch.setattr(hooks, "ensure_local_server_started", MagicMock())
-    monkeypatch.setattr(hooks, "close_web_app", MagicMock())
+    monkeypatch.setattr(hooks, "app_windows", MagicMock())
     monkeypatch.setattr(hooks, "stop_local_server", MagicMock())
     monkeypatch.setattr(hooks, "_review_time_evaluator", None)
     monkeypatch.setattr(hooks, "_add_time_evaluator", None)
@@ -108,18 +108,18 @@ def test_profile_switch_keeps_writing_the_log(
     assert "after the switch" in log_text
 
 
-def test_profile_cleanup_closes_open_web_app_dialog(
+def test_profile_cleanup_closes_every_open_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    close_web_app = MagicMock()
+    windows = MagicMock()
     stop_local_server = MagicMock()
-    monkeypatch.setattr(hooks, "close_web_app", close_web_app)
+    monkeypatch.setattr(hooks, "app_windows", windows)
     monkeypatch.setattr(hooks, "stop_local_server", stop_local_server)
     monkeypatch.setattr(hooks, "_review_time_evaluator", None)
 
     hooks.cleanup()
 
-    close_web_app.assert_called_once_with()
+    windows.close_all_windows.assert_called_once_with()
     stop_local_server.assert_called_once_with()
 
 
@@ -133,7 +133,7 @@ def test_profile_cleanup_stops_review_time_evaluator(
             nonlocal did_stop
             did_stop = True
 
-    monkeypatch.setattr(hooks, "close_web_app", lambda: None)
+    monkeypatch.setattr(hooks, "app_windows", MagicMock())
     monkeypatch.setattr(hooks, "stop_local_server", lambda: None)
     monkeypatch.setattr(
         hooks,
@@ -382,23 +382,20 @@ def test_an_upgrade_shows_the_tutor_intro_once_the_new_build_is_ready(
     tutor_config.last_seen_version = "2.29.1"
     tutor_config.did_see_tutor_intro = False
     waiting: list[Any] = []
-    open_web_app = MagicMock()
-    open_tutor_intro = MagicMock()
+    opened: list[str] = []
     monkeypatch.setattr(hooks, "get_version", lambda: "2.30.1")
     monkeypatch.setattr(hooks, "mw", MagicMock())
     monkeypatch.setattr(hooks.web_loader, "when_ready", waiting.append)
-    monkeypatch.setattr(hooks, "open_tutor", MagicMock())
-    monkeypatch.setattr(hooks, "open_web_app", open_web_app)
-    monkeypatch.setattr(hooks, "open_tutor_intro", open_tutor_intro)
+    monkeypatch.setattr(hooks, "open_window", opened.append)
 
     vars(hooks)["_stamp_version_and_show_first_load_window"]()
-    open_tutor_intro.assert_not_called()
+    assert opened == []
 
     (open_intro,) = waiting
     open_intro()
-    # The intro is its own window: closing it must not leave the main window.
-    open_tutor_intro.assert_called_once_with()
-    open_web_app.assert_not_called()
+    # The intro is its own window, beside the tutor: closing it must not leave
+    # the main window.
+    assert opened == ["tutor", "tutorIntro"]
     assert tutor_config.did_see_tutor_intro is True
 
 
@@ -406,17 +403,16 @@ def test_an_upgrade_shows_the_tutor_intro_once_the_new_build_is_ready(
 def test_profile_cleanup_remembers_whether_the_tutor_was_open(
     monkeypatch: pytest.MonkeyPatch, tutor_config: SimpleNamespace, was_open: bool
 ) -> None:
-    monkeypatch.setattr(hooks, "close_web_app", lambda: None)
+    windows = MagicMock()
+    windows.is_open.side_effect = lambda name: name == "tutor" and was_open
+    monkeypatch.setattr(hooks, "app_windows", windows)
     monkeypatch.setattr(hooks, "stop_local_server", lambda: None)
     monkeypatch.setattr(hooks, "_review_time_evaluator", None)
-    monkeypatch.setattr(hooks, "is_tutor_open", lambda: was_open)
-    closed: list[bool] = []
-    monkeypatch.setattr(hooks, "close_tutor", lambda: closed.append(True))
 
     hooks.cleanup()
 
     assert tutor_config.tutor_was_open is was_open
-    assert closed == [True]
+    windows.close_all_windows.assert_called_once_with()
 
 
 @pytest.mark.parametrize(

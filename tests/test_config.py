@@ -31,10 +31,10 @@ def test_bump_usage_counter_shows_rate_dialog_for_paid_user(
     import src.app_state
     import src.config
     import src.services.usage_service
-    import src.ui.rate_dialog
+    import src.web_app
 
     test_config = SimpleNamespace(did_show_rate_dialog=False)
-    dialog = MagicMock()
+    opened: list[str] = []
     monkeypatch.setattr(src.config, "config", test_config)
     monkeypatch.setattr(src.services.usage_service, "bump_times_used", lambda: 21)
     monkeypatch.setattr(
@@ -42,14 +42,12 @@ def test_bump_usage_counter_shows_rate_dialog_for_paid_user(
         "app_state",
         SimpleNamespace(state={"status": "AUTHENTICATED"}),
     )
-    monkeypatch.setattr(
-        src.ui.rate_dialog, "RateDialog", MagicMock(return_value=dialog)
-    )
+    monkeypatch.setattr(src.web_app, "open_window", opened.append)
 
     src.config.bump_usage_counter()
 
     assert test_config.did_show_rate_dialog is True
-    dialog.exec.assert_called_once_with()
+    assert opened == ["rate"]
 
 
 def test_get_install_id_returns_the_id_it_wrote_when_the_read_back_is_empty(

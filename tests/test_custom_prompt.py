@@ -24,7 +24,6 @@ import pytest
 from fixtures import MockAppState
 
 from src.api_client import UserDisplayableError
-from src.event_bus import UpgradeRequested
 from src.ui import custom_prompt
 from src.ui.custom_prompt import CustomImagePrompt, CustomTTSPrompt
 
@@ -106,7 +105,7 @@ def test_custom_tts_offers_upgrade_for_voices_the_plan_lacks(
     import src.app_state
 
     started: list[Any] = []
-    opened: list[dict[str, Any]] = []
+    opened: list[tuple[Any, ...]] = []
     closed: list[bool] = []
 
     class FakePromptWindow:
@@ -134,9 +133,7 @@ def test_custom_tts_offers_upgrade_for_voices_the_plan_lacks(
         "run_async_in_background_with_sentry",
         lambda *args, **kwargs: started.append(args),
     )
-    monkeypatch.setattr(
-        custom_prompt, "open_web_app", lambda **kwargs: opened.append(kwargs)
-    )
+    monkeypatch.setattr(custom_prompt, "open_window", lambda *args: opened.append(args))
 
     CustomTTSPrompt.on_generate(prompt)
 
@@ -146,5 +143,5 @@ def test_custom_tts_offers_upgrade_for_voices_the_plan_lacks(
         assert started == []
         assert prompt._loading is False
         assert opened == (
-            [{"request": UpgradeRequested("voice")}] if outcome == "upgrades" else []
+            [("upgrade", {"feature": "voice"})] if outcome == "upgrades" else []
         )

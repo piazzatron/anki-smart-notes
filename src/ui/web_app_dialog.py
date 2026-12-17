@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Optional
+from typing import Any, Optional
 
 from aqt.qt import (
     QColor,
@@ -34,8 +34,10 @@ from aqt.utils import openLink
 
 from ..logger import logger
 
-PREFERRED_DIALOG_WIDTH = 1020
-PREFERRED_DIALOG_HEIGHT = 730
+# For a window opened before any web build is here to say its size: the
+# loading page's.
+DEFAULT_DIALOG_WIDTH = 1020
+DEFAULT_DIALOG_HEIGHT = 730
 MAX_SCREEN_USAGE_RATIO = 0.9
 # The web app's --color-canvas. QtWebEngine paints white until the page's first
 # paint, so the window and webview start in the app's color to avoid a flash.
@@ -50,31 +52,36 @@ ANKI_BRIDGE_ERROR = "Uncaught ReferenceError: qt is not defined"
 class WebAppDialog(QDialog):
     """Chrome around the Smart Notes web app — just a webview pointed at the
     local server. All state and logic live behind the URL it loads (see
-    specs/web-ui-architecture.md in the top-level repo)."""
+    specs/web-ui-architecture.md in the top-level repo). `hints` are the web
+    build's for this window: `width`, `height` and `title`."""
 
     def __init__(
         self,
         url: str,
-        parent: Optional[QWidget] = None,
-        *,
-        size: tuple[int, int] = (PREFERRED_DIALOG_WIDTH, PREFERRED_DIALOG_HEIGHT),
+        parent: Optional[QWidget],
+        hints: dict[str, Any],
     ) -> None:
         super().__init__(parent)
         # A closed dialog is otherwise only hidden, and its page keeps its event
         # stream open. Chromium allows 6 connections to the local server, so a
         # few reopens leave none for commands or a new window's page.
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle("Smart Notes")
+        self.setWindowTitle(hints.get("title", "Smart Notes"))
         self.setStyleSheet(f"QDialog {{ background: {CANVAS_COLOR}; }}")
         screen = self.screen()
         if screen is None:
             raise RuntimeError("Smart Notes dialog screen is unavailable")
 
         available_size = screen.availableGeometry().size()
-        width, height = size
         self.resize(
-            min(width, int(available_size.width() * MAX_SCREEN_USAGE_RATIO)),
-            min(height, int(available_size.height() * MAX_SCREEN_USAGE_RATIO)),
+            min(
+                hints.get("width", DEFAULT_DIALOG_WIDTH),
+                int(available_size.width() * MAX_SCREEN_USAGE_RATIO),
+            ),
+            min(
+                hints.get("height", DEFAULT_DIALOG_HEIGHT),
+                int(available_size.height() * MAX_SCREEN_USAGE_RATIO),
+            ),
         )
 
         layout = QVBoxLayout(self)

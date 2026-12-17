@@ -32,13 +32,14 @@ if TYPE_CHECKING:
 # Their names and shapes are a contract with every later web build.
 _voices: dict[tuple[str, str, str], tuple[str, str]] = {}
 _free_voices: dict[str, Any] = {}
+_windows: dict[str, dict[str, Any]] = {}
 
 
 def load_web_catalog(folder: Optional[Path]) -> None:
-    """Reads the voice catalogs from a web build's `catalog` folder into memory,
-    and rewrites saved settings that name a retired model or voice. With no
+    """Reads the voice catalogs and window hints from a web build's `catalog`
+    folder into memory, and rewrites saved settings that name a retired model or voice. With no
     folder (no build downloaded yet), voices the plan doesn't allow are skipped."""
-    global _voices, _free_voices
+    global _voices, _free_voices, _windows
 
     def read(name: str) -> Any:
         path = folder / name if folder else None
@@ -52,10 +53,17 @@ def load_web_catalog(folder: Optional[Path]) -> None:
         for voice in read("voices.json") or []
     }
     _free_voices = read("free-voices.json") or {}
+    _windows = read("windows.json") or {}
 
     retired = read("retired-names.json")
     if retired:
         apply_retired_names(retired)
+
+
+def window_hints(surface: str) -> Optional[dict[str, Any]]:
+    """How the web build wants a surface's own window shaped (`windows.json`:
+    size, title, placement), or None for a surface shown inside the main window."""
+    return _windows.get(surface)
 
 
 def is_voice_allowed(

@@ -55,7 +55,7 @@ def _watch(
     account_state.state = {"status": "AUTHENTICATED", "plan": plan, "email": "a@b.c"}
     open_window = MagicMock()
     monkeypatch.setattr(generation_access, "app_state", account_state)
-    monkeypatch.setattr(generation_access, "open_web_app", open_window)
+    monkeypatch.setattr(generation_access, "open_window", open_window)
     monkeypatch.setattr(generation_access, "_trial_is_over", lambda: over)
     monkeypatch.setattr(generation_access, "_trial_end_opened", False)
     generation_access.watch_trial_end()

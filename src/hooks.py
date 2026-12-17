@@ -45,7 +45,7 @@ from .config import config, get_install_id
 from .constants import ALREADY_RUNNING_MESSAGE
 from .database.migrations import run_migrations
 from .decks import deck_id_to_name_map
-from .event_bus import FeedbackRequested, event_bus
+from .event_bus import event_bus
 from .feature_flags import refresh_feature_flags
 from .generation_access import ensure_generation_available, watch_trial_end
 from .generation_events import (
@@ -57,7 +57,6 @@ from .generation_events import (
 from .local_server import (
     announce_addon_update,
     ensure_local_server_started,
-    no_smart_fields_url,
     stop_local_server,
 )
 from .logger import cleanup_logger, logger, setup_logger
@@ -67,16 +66,8 @@ from .sentry import sentry, with_sentry
 from .services.tutor_journal import tutor_journal
 from .tasks import run_async_in_background
 from .telemetry import track_click, track_event
-from .ui.app_windows import (
-    close_no_smart_fields_window,
-    close_tutor,
-    close_tutor_intro_window,
-    close_web_app,
-    is_tutor_open,
-    open_no_smart_fields_window,
-)
+from .ui import app_windows
 from .ui.changelog import (
-    WHATS_NEW_SCREEN,
     is_new_major_or_minor_version,
 )
 from .ui.field_menu import FieldMenu
@@ -111,7 +102,7 @@ from .ui.ui_utils import show_message_box
 from .utils import get_version
 from .utils.notes_utils import get_field_from_index, is_ai_field
 from .web.hook_adapters import setup_web_hooks
-from .web_app import open_tutor, open_tutor_intro, open_web_app
+from .web_app import open_window
 from .web_catalog import load_web_catalog
 from .web_loader import web_loader
 
@@ -386,7 +377,8 @@ def generate_selected_cards(
     if not selection_actions(cards).has_smart_fields:
         note_type_id = most_common_note_type(cards)
         if note_type_id is not None:
-            open_no_smart_fields_window(no_smart_fields_url(note_type_id), browser)
+            # Over the Browser, which is the window in front.
+            open_window("noSmartFields", {"noteTypeId": note_type_id})
         return
 
     processor.process_cards_with_progress(
@@ -451,8 +443,8 @@ def _stamp_version_and_show_first_load_window() -> None:
             # A new install starts on the welcome screen, with the tutor docked
             # beside it, signed out until the trial starts.
             config.did_see_tutor_intro = True
-            open_tutor()
-            open_web_app()
+            open_window("tutor")
+            open_window()
             return
 
         # After an update, these wait for the web build made for this version,
@@ -464,15 +456,15 @@ def _stamp_version_and_show_first_load_window() -> None:
                 # The tutor opens docked first, so the intro over it can point
                 # at it. The intro is its own window, so closing it leaves
                 # just the tutor, not the main window.
-                open_tutor()
-                open_tutor_intro()
+                open_window("tutor")
+                open_window("tutorIntro")
 
             web_loader.when_ready(open_intro)
             return
 
         if is_new_major_or_minor_version(current_version, prior_version):
             config.changelog_since = prior_version
-            web_loader.when_ready(lambda: open_web_app(WHATS_NEW_SCREEN))
+            web_loader.when_ready(lambda: open_window("whatsNew"))
     except PermissionError as e:
         # The add-on folder isn't writable for this OS user (e.g. a shared Anki
         # folder owned by another account), so Anki can't save our config.
@@ -505,17 +497,17 @@ def on_main_window(processor: NoteProcessor):
 
     def open_from_addons() -> None:
         track_click("addons.config")
-        open_web_app()
+        open_window()
 
     mw.addonManager.setConfigAction(__name__, open_from_addons)
 
     def toggle_from_toolbar() -> None:
-        if is_tutor_open():
+        if app_windows.is_open("tutor"):
             track_click("toolbar.tutor.close")
-            close_tutor()
+            app_windows.close_window("tutor")
         else:
             track_click("toolbar.tutor.open")
-            open_tutor()
+            open_window("tutor")
 
     install_tutor_toolbar_link(toggle_from_toolbar)
     if config.tutor_was_open:
@@ -525,8 +517,8 @@ def on_main_window(processor: NoteProcessor):
         # that window. Not on the loading page or, after an update, an older
         # build without the tutor.
         def reopen_tutor() -> None:
-            if not is_tutor_open():
-                open_tutor()
+            if not app_windows.is_open("tutor"):
+                open_window("tutor")
 
         mw.progress.single_shot(1000, lambda: web_loader.when_ready(reopen_tutor))
 
@@ -552,7 +544,7 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     def open_from_menu() -> None:
         track_click(f"menu.smart_notes.{window}")
-        open_web_app()
+        open_window()
 
     action.triggered.connect(lambda _: open_from_menu())
     menu.addAction(action)
@@ -561,7 +553,7 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     def open_tutor_from_menu() -> None:
         track_click(f"menu.tutor.{window}")
-        open_tutor()
+        open_window("tutor")
 
     tutor_action.triggered.connect(lambda _: open_tutor_from_menu())
     menu.addAction(tutor_action)
@@ -572,7 +564,7 @@ def _smart_notes_menu(parent: Any, window: str) -> QMenu:
 
     def open_feedback_from_menu() -> None:
         track_click(f"menu.feedback.{window}")
-        open_web_app(request=FeedbackRequested())
+        open_window("feedback")
 
     feedback_action.triggered.connect(lambda _: open_feedback_from_menu())
     menu.addAction(feedback_action)
@@ -690,11 +682,8 @@ def cleanup() -> None:
     tutor_journal.clear()
     # Remembered for the next start, which opens the tutor again only if it
     # was still open now.
-    config.tutor_was_open = is_tutor_open()
-    close_tutor()
-    close_web_app()
-    close_no_smart_fields_window()
-    close_tutor_intro_window()
+    config.tutor_was_open = app_windows.is_open("tutor")
+    app_windows.close_all_windows()
     stop_local_server()
 
     global _review_time_evaluator, _add_time_evaluator

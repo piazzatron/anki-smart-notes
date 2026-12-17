@@ -48,22 +48,6 @@ class ReviewerCardChanged:
 
 
 @dataclass(frozen=True)
-class UpgradeRequested:
-    """Ephemeral: open the web UI's upgrade sheet for a feature the account's
-    plan doesn't include (`UpgradeFeature` in the web app)."""
-
-    feature: str
-
-
-@dataclass(frozen=True)
-class ScreenRequested:
-    """Ephemeral event asking the open main window to show a screen. Only the
-    main window listens; the tutor window renders one screen and ignores it."""
-
-    screen: str
-
-
-@dataclass(frozen=True)
 class ActiveTargetChanged:
     """Ephemeral event carrying the note or editor buffer the tutor is
     currently bound to (or none) and its encounter. Coalesced: only the newest
@@ -86,29 +70,25 @@ class TutorJournalCleared:
 
 
 @dataclass(frozen=True)
-class FeedbackRequested:
-    """Ephemeral: open the web UI's feedback dialog."""
+class OpenRequested:
+    """Asks open window `window` to show a surface it hosts (itself, with new
+    `params`, or one shown inside it: a screen, a sheet, a dialog). A window
+    that's opening gets them in its URL instead. Never coalesced: each is a
+    separate ask."""
 
-
-@dataclass(frozen=True)
-class NewSmartFieldRequested:
-    """Ephemeral: open the main window's field editor on a new Smart Field for
-    this note type."""
-
-    note_type_id: int
+    window: str
+    surface: str
+    params: dict[str, Any]
 
 
 WebEvent = Union[
     StateInvalidated,
     BrowserSelectionChanged,
     ReviewerCardChanged,
-    UpgradeRequested,
     ActiveTargetChanged,
-    ScreenRequested,
     TutorRecordAppended,
     TutorJournalCleared,
-    FeedbackRequested,
-    NewSmartFieldRequested,
+    OpenRequested,
 ]
 
 
@@ -124,16 +104,14 @@ class EventBus:
         ] = []
         # The newest of each kind, replayed to every new subscriber.
         self._retained: dict[type, WebEvent] = {}
-        self._for_next_subscriber: list[WebEvent] = []
 
     def subscribe(
         self, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue[WebEvent]
     ) -> None:
         with self._lock:
             self._subscribers.append((loop, queue))
-            for event in [*self._retained.values(), *self._for_next_subscriber]:
+            for event in self._retained.values():
                 loop.call_soon_threadsafe(queue.put_nowait, event)
-            self._for_next_subscriber = []
 
     def unsubscribe(self, queue: asyncio.Queue[WebEvent]) -> None:
         with self._lock:
@@ -148,12 +126,6 @@ class EventBus:
             subscribers = list(self._subscribers)
         for loop, queue in subscribers:
             loop.call_soon_threadsafe(queue.put_nowait, event)
-
-    def publish_to_next_subscriber(self, event: WebEvent) -> None:
-        """Hold an event for the next connection only, such as a webview that's
-        opening: connections from before it may belong to closed windows."""
-        with self._lock:
-            self._for_next_subscriber.append(event)
 
     def clear_retained(self) -> None:
         with self._lock:

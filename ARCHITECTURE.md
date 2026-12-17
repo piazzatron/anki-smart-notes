@@ -33,7 +33,7 @@ Smart Notes is a fully typed Python 3 Anki add-on with a React web UI. The add-o
 
 ## Remaining Qt UI
 
-**`src/ui/`** holds the Qt UI that's left: the editor's right-click menu and custom prompts (`field_menu.py`, `custom_prompt.py` and its option widgets), the sparkle effect, the rate dialog and the changelog.
+**`src/ui/`** holds the Qt UI that's left: the editor's right-click menu and custom prompts (`field_menu.py`, `custom_prompt.py` and its option widgets) and the sparkle effect. `app_windows.py` keeps the open web windows by name.
 
 ## Utilities
 

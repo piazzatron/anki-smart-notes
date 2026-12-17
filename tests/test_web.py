@@ -35,7 +35,6 @@ from src.event_bus import (
     EventBus,
     ReviewerCardChanged,
     StateInvalidated,
-    UpgradeRequested,
     event_bus,
     republish_state,
 )
@@ -201,26 +200,6 @@ async def test_event_bus_can_clear_replayed_browser_selection():
     await asyncio.sleep(0)
 
     assert queue.empty()
-
-
-@pytest.mark.asyncio
-async def test_event_bus_holds_an_event_for_the_next_subscriber_only():
-    bus = EventBus()
-    loop = asyncio.get_running_loop()
-    # A connection from before the window opened, e.g. a closed webview.
-    earlier: asyncio.Queue = asyncio.Queue()
-    bus.subscribe(loop, earlier)
-    upgrade = UpgradeRequested("batch")
-    bus.publish_to_next_subscriber(upgrade)
-    opening: asyncio.Queue = asyncio.Queue()
-    later: asyncio.Queue = asyncio.Queue()
-
-    bus.subscribe(loop, opening)
-    bus.subscribe(loop, later)
-    await asyncio.sleep(0)
-
-    assert await asyncio.wait_for(opening.get(), timeout=2) == upgrade
-    assert earlier.empty() and later.empty()
 
 
 def test_account_state_change_invalidates_web_state(monkeypatch):

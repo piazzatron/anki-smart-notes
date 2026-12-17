@@ -29,12 +29,14 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
+from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
 from anki import lang
 from aqt import mw
-from aqt.qt import QApplication
+from aqt.qt import QApplication, QTimer, QWebEngineProfile
+from aqt.utils import supportText
 
 from . import env
 from .api_client import (
@@ -53,14 +55,11 @@ from .decks import deck_id_to_name_map
 from .event_bus import (
     ActiveTargetChanged,
     BrowserSelectionChanged,
-    FeedbackRequested,
-    NewSmartFieldRequested,
+    OpenRequested,
     ReviewerCardChanged,
-    ScreenRequested,
     StateInvalidated,
     TutorJournalCleared,
     TutorRecordAppended,
-    UpgradeRequested,
     WebEvent,
     event_bus,
 )
@@ -100,9 +99,11 @@ from .ui import app_windows
 from .ui.browser_session import start_browser_session
 from .ui.changelog import build_whats_new
 from .ui.ui_utils import open_anki_browser, open_browser_on_field
+from .ui.web_app_dialog import WebAppDialog
 from .utils import get_version
 from .utils.notes_utils import get_note_types_with_fields
 from .web import dto
+from .web_catalog import window_hints
 from .web_loader import LOADING_PAGE, web_loader
 
 # The ports the server tries, in order; the website's sign-in handoff knows
@@ -155,14 +156,15 @@ def announce_addon_update() -> None:
         _local_server.announce_addon_update()
 
 
-def web_app_url(screen: Optional[str] = None) -> str:
-    """The main window's URL, on a named screen when one is asked for."""
+def surface_url(surface: str, params: dict[str, Any]) -> str:
+    """The web app's URL for a window opening on `surface` with `params`."""
+    query = urlencode(
+        {"surface": surface, **({"params": json.dumps(params)} if params else {})}
+    )
     # Dev builds load the Vite dev server for HMR (`cli/sn up web`), unless told to
     # load downloaded builds like a release (`cli/sn webbuild window served`).
     if env.environment == "DEV" and not web_loader.served_in_dev:
-        return (
-            WEB_APP_DEV_URL if screen is None else f"{WEB_APP_DEV_URL}?screen={screen}"
-        )
+        return f"{WEB_APP_DEV_URL}?{query}"
 
     requested_locale = (
         lang.current_lang if config.language == "auto" else config.language
@@ -172,17 +174,75 @@ def web_app_url(screen: Optional[str] = None) -> str:
         f"{_app_base_url()}"
         f"&locale={requested_locale}"
         f"&ankiLocale={lang.current_lang}"
-        f"{'' if screen is None else f'&screen={screen}'}"
+        f"&{query}"
     )
 
 
-def no_smart_fields_url(note_type_id: int) -> str:
-    """The small window offering a new Smart Field for notes that have none."""
-    return f"{web_app_url(NO_SMART_FIELDS_SCREEN)}&noteTypeId={note_type_id}"
+def open_surface(
+    surface: str = app_windows.MAIN_WINDOW, params: Optional[dict[str, Any]] = None
+) -> None:
+    """Shows a surface of the web app: a window of its own when the web build's
+    `windows.json` gives it one, else inside the main window (a screen, a
+    sheet, a dialog). The web app decides what each surface is; the add-on only
+    opens or raises the window that hosts it and hands it `params`.
+
+    Only the bare main window opens before a web build is here, on the loading
+    page: anything else waits for the build that says where it's shown."""
+    if surface == app_windows.MAIN_WINDOW:
+        _show_surface(surface, params or {})
+    else:
+        web_loader.when_ready(lambda: _show_surface(surface, params or {}))
 
 
-def tutor_url() -> str:
-    return web_app_url("tutor")
+def _show_surface(surface: str, params: dict[str, Any]) -> None:
+    app_state.update_account_state()
+    if not app_windows.any_open():
+        # A build only changes while no window is open on it.
+        web_loader.select_for_window()
+
+    hints = window_hints(surface)
+    window = surface if hints is not None else app_windows.MAIN_WINDOW
+    if app_windows.is_open(window):
+        # An open webview can't be re-pointed through its URL, so it's asked
+        # over the event stream it's listening on.
+        app_windows.raise_window(window)
+        event_bus.publish(OpenRequested(window, surface, params))
+        return
+
+    opened = app_windows.open_window(
+        window,
+        surface_url(surface, params),
+        hints or window_hints(app_windows.MAIN_WINDOW) or {},
+    )
+    if window == app_windows.MAIN_WINDOW and isinstance(opened, WebAppDialog):
+        window_load = ensure_local_server_started().watch_window_load()
+        # The window's child, so it goes when a closed window is deleted.
+        timer = QTimer(opened)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: _report_if_never_loaded(opened, window_load))
+        timer.start(WINDOW_LOAD_TIMEOUT_MS)
+
+
+def _report_if_never_loaded(dialog: WebAppDialog, window_load: "WindowLoad") -> None:
+    # A window that never opens its event stream shows nothing, whether its
+    # bundle was corrupted, blocked or hung, and may throw no JS error. Report
+    # it once, while it's still open, with what the server served it.
+    # A window still on the loading page is waiting for its download, whose
+    # failure is reported on its own.
+    if (
+        not dialog.isVisible()
+        or window_load.connected
+        or web_loader.loading_since is not None
+    ):
+        return
+
+    profile = QWebEngineProfile.defaultProfile()
+    logger.error(
+        "Smart Notes window never loaded: %s; WebEngine: %s; app requests: %s",
+        " ".join(supportText().split()),
+        profile.httpUserAgent() if profile else "unknown",
+        window_load.app_requests or "none",
+    )
 
 
 def _app_base_url() -> str:
@@ -191,8 +251,8 @@ def _app_base_url() -> str:
     return f"http://{LOCAL_SERVER_HOST}:{server.port}/app?token={server.session_token}"
 
 
-CHAT_SETTINGS_SCREEN = "tutor-settings"
-NO_SMART_FIELDS_SCREEN = "no-smart-fields"
+# Long enough for a slow machine to load the bundle and open the event stream.
+WINDOW_LOAD_TIMEOUT_MS = 15_000
 
 # The 1×1 transparent GIF /connect.gif answers with, so the site's <img> fires
 # onload.
@@ -249,15 +309,10 @@ def _web_event(event: WebEvent) -> bytes:
         return _sse_event("anki.reviewerCardChanged", event.payload)
     if isinstance(event, ActiveTargetChanged):
         return _sse_event("anki.activeTargetChanged", event.payload)
-    if isinstance(event, ScreenRequested):
-        return _sse_event("anki.screenRequested", {"screen": event.screen})
-    if isinstance(event, UpgradeRequested):
-        return _sse_event("ui.upgradeRequested", {"feature": event.feature})
-    if isinstance(event, FeedbackRequested):
-        return _sse_event("ui.feedbackRequested", {})
-    if isinstance(event, NewSmartFieldRequested):
+    if isinstance(event, OpenRequested):
         return _sse_event(
-            "ui.newSmartFieldRequested", {"noteTypeId": event.note_type_id}
+            "ui.openRequested",
+            {"window": event.window, "surface": event.surface, "params": event.params},
         )
     if isinstance(event, TutorRecordAppended):
         return _sse_event("tutor.recordAppended", event.record)
@@ -407,7 +462,7 @@ class LocalServer:
             reports.append(f"{port}: {error} (holders: {holders}; ping: {ping})")
 
         # A second Anki running Smart Notes is the user's setup, not a bug:
-        # open_web_app tells them, so don't report it.
+        # open_window tells them, so don't report it.
         log = logger.info if self.held_by_other_smart_notes else logger.error
         log(
             "Local server failed to bind %s on any port (pid %s): %s",
@@ -648,16 +703,16 @@ class LocalServer:
 
             while True:
                 # Drain the queue as a batch. Coalesced kinds (selection,
-                # target, screen, state, upgrade) go out once, where the newest
-                # of each sits; journal events each go out, so the batch keeps
-                # its order.
+                # target, state) go out once, where the newest of each sits;
+                # journal events and open requests each go out, so the batch
+                # keeps its order.
                 events = [await queue.get()]
                 while not queue.empty():
                     events.append(queue.get_nowait())
 
                 for index, event in enumerate(events):
                     if not isinstance(
-                        event, (TutorRecordAppended, TutorJournalCleared)
+                        event, (TutorRecordAppended, TutorJournalCleared, OpenRequested)
                     ) and any(
                         type(later) is type(event) for later in events[index + 1 :]
                     ):
@@ -1245,33 +1300,13 @@ def _run_window_opened(payload: dict[str, Any]) -> None:
     )
 
 
-def _run_open_tutor(_: dict[str, Any]) -> None:
-    # What web_app.open_tutor does, minus its checks that this server is up.
-    app_state.update_account_state()
-    app_windows.open_tutor_window(tutor_url())
-
-
 async def _run_tutor_generate_media(payload: dict[str, Any]) -> dict[str, str]:
     request = dto.parse_tutor_generate_media(payload)
     return {"file": await generate_media(request["kind"], request["prompt"])}
 
 
-def _run_open_smart_fields(_: dict[str, Any]) -> None:
-    # With no Smart Fields yet, the screen opens on its first-field onboarding.
-    app_windows.open_web_app_window(web_app_url("fields"), "fields")
-
-
-def _run_open_sign_in(_: dict[str, Any]) -> None:
-    # Account and Usage is where a signed-out user signs in or starts a trial.
-    app_windows.open_web_app_window(web_app_url("subscription"), "subscription")
-
-
 def _run_get_whats_new(_: dict[str, Any]) -> dict[str, Any]:
     return build_whats_new()
-
-
-def _run_close_tutor(_: dict[str, Any]) -> None:
-    app_windows.close_tutor()
 
 
 def _run_copy_text(payload: dict[str, Any]) -> None:
@@ -1294,28 +1329,12 @@ def _run_set_tutor_docked(payload: dict[str, Any]) -> None:
     app_windows.move_tutor(docked)
 
 
-def _run_close_tutor_intro(_: dict[str, Any]) -> None:
-    app_windows.close_tutor_intro_window()
+def _run_ui_open(payload: dict[str, Any]) -> None:
+    open_surface(payload["surface"], payload.get("params"))
 
 
-def _run_create_smart_field_for(payload: dict[str, Any]) -> None:
-    # From the no-Smart-Fields window, which gives way to the main window's editor.
-    app_windows.close_no_smart_fields_window()
-    # The request navigates an open window itself, so it gets no screen request.
-    app_windows.open_web_app_window(
-        web_app_url("fields"),
-        request=NewSmartFieldRequested(int(payload["noteTypeId"])),
-    )
-
-
-def _run_close_no_smart_fields(_: dict[str, Any]) -> None:
-    app_windows.close_no_smart_fields_window()
-
-
-def _run_open_tutor_settings(_: dict[str, Any]) -> None:
-    app_windows.open_web_app_window(
-        web_app_url(CHAT_SETTINGS_SCREEN), CHAT_SETTINGS_SCREEN
-    )
+def _run_ui_close(payload: dict[str, Any]) -> None:
+    app_windows.close_window(payload["window"])
 
 
 # Command names are namespaced like event names (state, anki.*): the protocol
@@ -1346,21 +1365,15 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "anki.history": _run_get_anki_history,
     "reviewClaim.get": _run_get_review_claim,
     "reviewClaim.send": _run_send_review_claim,
+    "ui.open": _run_ui_open,
+    "ui.close": _run_ui_close,
     "ui.openBrowser": _run_open_browser,
     "ui.windowOpened": _run_window_opened,
     "web.update": _run_update_web,
-    "ui.openTutorSettings": _run_open_tutor_settings,
-    "ui.openTutor": _run_open_tutor,
     "tutor.setDocked": _run_set_tutor_docked,
     "tutor.setInToolbar": _run_set_tutor_in_toolbar,
     "ui.copyText": _run_copy_text,
-    "ui.closeTutor": _run_close_tutor,
-    "ui.closeTutorIntro": _run_close_tutor_intro,
-    "ui.newSmartField": _run_create_smart_field_for,
-    "ui.closeNoSmartFields": _run_close_no_smart_fields,
     "changelog.get": _run_get_whats_new,
-    "ui.openSignIn": _run_open_sign_in,
-    "ui.openSmartFields": _run_open_smart_fields,
     "tutor.generateMedia": _run_tutor_generate_media,
     "tutor.getField": _run_tutor_get_field,
     "tutor.updateField": _run_tutor_update_field,

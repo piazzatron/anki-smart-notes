@@ -48,7 +48,6 @@ import src.note_proccessor
 import src.ui.ui_utils
 import src.utils.notes_utils
 from src.api_client import OutOfCreditsError, UserDisplayableError
-from src.event_bus import UpgradeRequested
 from src.note_proccessor import BatchResult
 from src.web_catalog import load_web_catalog
 
@@ -707,7 +706,7 @@ def test_daily_card_limit_opens_upgrade_sheet_instead_of_message(monkeypatch):
     opened = []
     messages = []
     monkeypatch.setattr(
-        src.generation_access, "open_web_app", lambda **kwargs: opened.append(kwargs)
+        src.generation_access, "open_window", lambda *args: opened.append(args)
     )
     monkeypatch.setattr(src.note_proccessor, "show_message_box", messages.append)
     processor = NoteProcessor(  # type: ignore
@@ -719,7 +718,7 @@ def test_daily_card_limit_opens_upgrade_sheet_instead_of_message(monkeypatch):
         DailyCardLimitError("You've generated 20 cards today.", status=429)
     )
 
-    assert opened == [{"request": UpgradeRequested("dailyLimit")}]
+    assert opened == [("upgrade", {"feature": "dailyLimit"})]
     assert messages == []
 
 
@@ -1564,8 +1563,8 @@ def test_free_plan_batch_opens_upgrade_sheet_instead_of_generating(monkeypatch):
     monkeypatch.setattr(src.app_state, "app_state", MockAppState("free"))
     monkeypatch.setattr(
         src.generation_access,
-        "open_web_app",
-        lambda **kwargs: opened.append(kwargs),
+        "open_window",
+        lambda *args: opened.append(args),
     )
     monkeypatch.setattr(src.note_proccessor, "mw", MagicMock())
     monkeypatch.setattr(
@@ -1580,7 +1579,7 @@ def test_free_plan_batch_opens_upgrade_sheet_instead_of_generating(monkeypatch):
 
     processor.process_cards_with_progress([1, 2], on_success=None)
 
-    assert opened == [{"request": UpgradeRequested("batch")}]
+    assert opened == [("upgrade", {"feature": "batch"})]
     assert background_ops == []
     assert not processor.batch_in_progress
 

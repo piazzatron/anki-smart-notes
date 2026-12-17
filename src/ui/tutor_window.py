@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from aqt import mw
 from aqt.qt import (
@@ -33,13 +33,9 @@ from aqt.qt import (
 
 from .web_app_dialog import SmartNotesWebView
 
-TITLE = "Smart Notes Tutor"
-DOCKED_WIDTH = 420
 # Below this Anki's own screens clip: its top bar (with our Tutor link) and the
 # deck list's columns.
 MIN_MAIN_WIDTH = 560
-PREFERRED_WINDOW_WIDTH = 460
-PREFERRED_WINDOW_HEIGHT = 720
 MAX_SCREEN_USAGE_RATIO = 0.9
 
 
@@ -57,21 +53,15 @@ class _TutorWindow(QWidget):
 
     closed = pyqtSignal()
 
-    def __init__(self) -> None:
+    def __init__(self, title: str, width: int, height: int) -> None:
         super().__init__(None, Qt.WindowType.Window)
-        self.setWindowTitle(TITLE)
+        self.setWindowTitle(title)
         screen = self.screen()
         if screen is not None:
             available = screen.availableGeometry().size()
             self.resize(
-                min(
-                    PREFERRED_WINDOW_WIDTH,
-                    int(available.width() * MAX_SCREEN_USAGE_RATIO),
-                ),
-                min(
-                    PREFERRED_WINDOW_HEIGHT,
-                    int(available.height() * MAX_SCREEN_USAGE_RATIO),
-                ),
+                min(width, int(available.width() * MAX_SCREEN_USAGE_RATIO)),
+                min(height, int(available.height() * MAX_SCREEN_USAGE_RATIO)),
             )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -83,15 +73,18 @@ class _TutorWindow(QWidget):
 
 class TutorWindow(QObject):
     """The tutor: one web view, docked on the right of Anki's main window or in a
-    window of its own. Switching moves the view, so the chat carries over."""
+    window of its own. Switching moves the view, so the chat carries over. The
+    web build's hints give its `title`, its window's `width` and `height`, and
+    its `dockedWidth`."""
 
     closed = pyqtSignal()
 
-    def __init__(self, url: str, docked: bool) -> None:
+    def __init__(self, url: str, docked: bool, hints: dict[str, Any]) -> None:
         if not mw:
             raise RuntimeError("The tutor needs Anki's main window")
         super().__init__(mw)
         self._main = mw
+        self._hints = hints
         app_url = QUrl(url)
         self._view = SmartNotesWebView(app_url, mw)
         self._view.setUrl(app_url)
@@ -130,7 +123,7 @@ class TutorWindow(QObject):
             self._container.close()
 
     def _new_dock(self) -> _TutorDock:
-        dock = _TutorDock(TITLE, self._main)
+        dock = _TutorDock(self._hints["title"], self._main)
         dock.setObjectName("smartNotesTutor")
         dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea)
         # Docked or its own window is the Tutor page's choice, so no floating.
@@ -141,7 +134,9 @@ class TutorWindow(QObject):
         dock.closed.connect(self._on_closed)
         self._widen_main_for_dock()
         self._main.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
-        self._main.resizeDocks([dock], [DOCKED_WIDTH], Qt.Orientation.Horizontal)
+        self._main.resizeDocks(
+            [dock], [self._hints["dockedWidth"]], Qt.Orientation.Horizontal
+        )
         return dock
 
     def _widen_main_for_dock(self) -> None:
@@ -152,7 +147,7 @@ class TutorWindow(QObject):
         screen = main.screen()
         if main.isMaximized() or main.isFullScreen() or not central or not screen:
             return
-        extra = MIN_MAIN_WIDTH + DOCKED_WIDTH - central.width()
+        extra = MIN_MAIN_WIDTH + self._hints["dockedWidth"] - central.width()
         if extra <= 0:
             return
 
@@ -164,7 +159,9 @@ class TutorWindow(QObject):
         main.move(min(frame.x(), available.right() + 1 - width), frame.y())
 
     def _new_window(self) -> _TutorWindow:
-        window = _TutorWindow()
+        window = _TutorWindow(
+            self._hints["title"], self._hints["width"], self._hints["height"]
+        )
         layout = window.layout()
         if layout is not None:
             layout.addWidget(self._view)

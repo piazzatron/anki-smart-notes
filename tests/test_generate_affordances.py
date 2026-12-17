@@ -489,10 +489,7 @@ def test_browser_generate_offers_a_smart_field_when_none_would_fill(
     opened: list[Any] = []
     batches: list[Any] = []
     monkeypatch.setattr(hooks, "ensure_generation_available", lambda _: True)
-    monkeypatch.setattr(hooks, "no_smart_fields_url", lambda note_type_id: note_type_id)
-    monkeypatch.setattr(
-        hooks, "open_no_smart_fields_window", lambda url, _: opened.append(url)
-    )
+    monkeypatch.setattr(hooks, "open_window", lambda *args: opened.append(args))
     processor = SimpleNamespace(
         process_cards_with_progress=lambda cards, **_: batches.append(cards)
     )
@@ -501,7 +498,10 @@ def test_browser_generate_offers_a_smart_field_when_none_would_fill(
         cast(Any, processor), cast(Any, object()), cast(Any, [1, 2, 3])
     )
 
-    assert (batches == [[1, 2, 3]], opened) == (batched, [offered] if offered else [])
+    assert (batches == [[1, 2, 3]], opened) == (
+        batched,
+        [("noSmartFields", {"noteTypeId": offered})] if offered else [],
+    )
 
 
 def test_browser_reports_its_banner_once_with_what_it_offered(

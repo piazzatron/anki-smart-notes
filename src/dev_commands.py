@@ -205,7 +205,7 @@ def set_language(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def usage(payload: dict[str, Any]) -> dict[str, Any]:
-    """This profile's generation count and whether the one-time rate dialog has
+    """This profile's generation count and whether the one-time rate window has
     shown, setting either when the payload has `count` or `rateDialogShown`."""
     if "count" in payload:
         set_times_used(int(payload["count"]))

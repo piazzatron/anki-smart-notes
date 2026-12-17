@@ -15,3 +15,6 @@ Read @README.md and @ARCHITECTURE.md before working here: they cover what the ad
 
 # The store
 - The `store` table (`src/services/store_service.py`) belongs to the web UI: the add-on keeps each key's JSON value and returns it in state. Never read a key, validate a value or add a default for one in Python. A value Python needs to act on is a typed setting instead.
+
+# Windows
+- Web windows open through `web_app.open_window(surface, params)` and close through `app_windows`. The web build says which surfaces have a window and how each is shaped (`catalog/windows.json`): don't add a size, a title, a per-window open or close function, or a per-window command or event here.
