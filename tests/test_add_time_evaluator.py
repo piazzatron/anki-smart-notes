@@ -64,7 +64,7 @@ def setup_add_time_evaluator(monkeypatch, *, generate_on_add=True):
     import src.add_time_evaluator
 
     processor = MockProcessor()
-    evaluator = src.add_time_evaluator.AddTimeEvaluator(processor)
+    evaluator = src.add_time_evaluator.AddTimeEvaluator(processor, set())
     mw = SimpleNamespace(col=MockCollection(), progress=MockTimerProgress())
     cfg = MockConfig()
     cfg.generate_on_add = generate_on_add
@@ -160,6 +160,21 @@ def test_skips_failed_deleted_and_already_filled_notes(monkeypatch):
 
     assert env.processor.processed_cards == [4]
     assert env.evaluator.in_flight == 0
+
+
+def test_skips_a_note_review_time_generation_is_generating(monkeypatch):
+    env = setup_add_time_evaluator(monkeypatch)
+    add_notes(env, [AddedNote(1, did=1), AddedNote(2, did=2)])
+    # A review-time wave holds note 1.
+    env.evaluator.generating_notes.add(1)
+
+    fire_starts(env)
+
+    # Note 2 is held while it generates, so review-time skips it.
+    assert env.evaluator.generating_notes == {1, 2}
+    run_jobs(env)
+    assert env.processor.processed_cards == [2]
+    assert env.evaluator.generating_notes == {1}
 
 
 def test_slow_add_still_generates_and_failed_add_gives_up(monkeypatch):

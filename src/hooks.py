@@ -31,7 +31,7 @@ from anki.cards import Card, CardId
 from anki.collection import Collection, OpChanges
 from anki.decks import DeckId
 from anki.hooks import note_will_be_added
-from anki.notes import Note
+from anki.notes import Note, NoteId
 from anki.utils import is_mac
 from aqt import QAction, QMenu, browser, editor, gui_hooks, mw
 from aqt.browser.sidebar.item import SidebarItemType
@@ -602,10 +602,14 @@ def _start_background_generation(processor: NoteProcessor) -> None:
     # Anki usually opens the profile before main_window_did_init, but can open it
     # after (Windows waits for its webviews), so both hooks call this.
     global _review_time_evaluator, _add_time_evaluator
+    # The notes either one is generating, so the other one (or a second card of
+    # the same note) doesn't generate them again. New for each profile, so a task
+    # cut off by profile close can't leave a note held.
+    generating_notes: set[NoteId] = set()
     if _review_time_evaluator is None:
-        _review_time_evaluator = ReviewTimeEvaluator(processor)
+        _review_time_evaluator = ReviewTimeEvaluator(processor, generating_notes)
     if _add_time_evaluator is None:
-        _add_time_evaluator = AddTimeEvaluator(processor)
+        _add_time_evaluator = AddTimeEvaluator(processor, generating_notes)
 
 
 @_with_processor  # type: ignore

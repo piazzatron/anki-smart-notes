@@ -130,7 +130,7 @@ class MockCard:
         self.id = id
         self.did = did
         self.processed = processed
-        self._note = note or MockNote({"f1": "1"})
+        self._note = note or MockNote({"f1": "1"}, note_id=id)
         self.nid = self._note.id
         self._question = question
         self._template_name = template_name

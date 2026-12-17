@@ -21,7 +21,7 @@ import traceback
 from typing import Any, Optional
 
 from anki.cards import Card
-from anki.notes import Note
+from anki.notes import Note, NoteId
 from aqt import mw
 
 from .api_client import NETWORK_ERRORS, OutOfCreditsError, UserDisplayableError
@@ -52,11 +52,13 @@ class AddTimeEvaluator:
 
     The main use case is notes created outside the Add dialog, such as through
     AnkiConnect by Yomitan. Each added note generates in its own background
-    operation, up to MAX_IN_FLIGHT at once.
+    operation, up to MAX_IN_FLIGHT at once. A note that review-time generation
+    is already generating (`generating_notes`, shared with it) is skipped.
     """
 
-    def __init__(self, processor: NoteProcessor) -> None:
+    def __init__(self, processor: NoteProcessor, generating_notes: set[NoteId]) -> None:
         self.processor = processor
+        self.generating_notes = generating_notes
         self.in_flight = 0
         self.is_stopped = False
 
@@ -95,11 +97,18 @@ class AddTimeEvaluator:
             )
             return
 
+        if added_note.id in self.generating_notes:
+            logger.debug(
+                f"Skipping add-time generation for note {added_note.id}: already generating"
+            )
+            return
+
         card = self.get_candidate_card(added_note)
         if not card:
             return
 
         self.in_flight += 1
+        self.generating_notes.add(card.nid)
         run_async_in_background_with_sentry(
             lambda: self.run_card_task(card),
             self.on_complete,
@@ -128,6 +137,7 @@ class AddTimeEvaluator:
 
     async def run_card_task(self, card: Card) -> None:
         if self.is_stopped:
+            self.generating_notes.discard(card.nid)
             return
 
         try:
@@ -154,6 +164,8 @@ class AddTimeEvaluator:
                 logger.error(
                     f"Error generating note {card.nid}: {e}, {''.join(traceback.format_exception(type(e), e, e.__traceback__))}"
                 )
+        finally:
+            self.generating_notes.discard(card.nid)
 
     def on_complete(self, _: Any) -> None:
         if self.is_stopped:

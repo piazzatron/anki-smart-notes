@@ -22,6 +22,7 @@ import traceback
 from typing import Any, Optional, cast
 
 from anki.cards import Card, CardId
+from anki.notes import NoteId
 from anki.scheduler.v3 import Scheduler
 from aqt import mw
 
@@ -53,11 +54,13 @@ class ReviewTimeEvaluator:
     Each overview or reviewer tick evaluates the current card plus the scheduler
     lookahead queue, starts one background generation wave when useful, and
     redraws only the currently visible card as individual card tasks complete.
+    A note generates once however many of its cards are queued, and not while
+    `generating_notes` (shared with add-time generation) holds it.
     """
 
-    def __init__(self, processor: NoteProcessor) -> None:
+    def __init__(self, processor: NoteProcessor, generating_notes: set[NoteId]) -> None:
         self.processor = processor
-        self.in_flight: set[CardId] = set()
+        self.generating_notes = generating_notes
         self.wave_in_progress = False
         self.pending_tick = False
         self.is_stopped = False
@@ -66,7 +69,6 @@ class ReviewTimeEvaluator:
         self.is_stopped = True
         self.pending_tick = False
         self.wave_in_progress = False
-        self.in_flight.clear()
 
     def tick(self) -> None:
         # Overview and review hooks call tick() when the deck overview loads or
@@ -137,7 +139,7 @@ class ReviewTimeEvaluator:
             return
 
         for card in candidates:
-            self.in_flight.add(card.id)
+            self.generating_notes.add(card.nid)
 
         # tick() runs synchronously on the main thread, so another hook cannot
         # enter between the early wave_in_progress check and this assignment.
@@ -157,10 +159,12 @@ class ReviewTimeEvaluator:
             return ([], False)
 
         candidates: list[Card] = []
-        candidate_ids = (
-            {current_card_candidate.id} if current_card_candidate is not None else set()
+        candidate_note_ids = (
+            {current_card_candidate.nid}
+            if current_card_candidate is not None
+            else set()
         )
-        available_slots = MAX_WAVE_SIZE - len(candidate_ids)
+        available_slots = MAX_WAVE_SIZE - len(candidate_note_ids)
         scheduler = cast(Scheduler, mw.col.sched)
 
         queued_cards = scheduler.get_queued_cards(fetch_limit=LOOKAHEAD).cards
@@ -170,14 +174,15 @@ class ReviewTimeEvaluator:
         for queued_card in queued_cards:
             card = Card(mw.col, backend_card=queued_card.card)
 
-            # The current card can also appear in Anki's lookahead queue, so
-            # keep only the first copy of a card in this evaluation wave.
-            if card.id in candidate_ids:
+            # The current card can also appear in Anki's lookahead queue, and a
+            # note's sibling cards (reversed cards, cloze deletions) all queue,
+            # so keep only the first card of each note in this wave.
+            if card.nid in candidate_note_ids:
                 continue
 
-            # Avoid processing the same queued card twice while an earlier
-            # review wave is still generating it.
-            if card.id in self.in_flight:
+            # Skip notes an earlier review wave or add-time generation is still
+            # generating.
+            if card.nid in self.generating_notes:
                 continue
 
             # Already-processed cards don't need to be included in the next
@@ -186,19 +191,21 @@ class ReviewTimeEvaluator:
                 continue
 
             candidates.append(card)
-            candidate_ids.add(card.id)
+            candidate_note_ids.add(card.nid)
             if len(candidates) >= available_slots:
                 break
 
         return (candidates, hit_end_of_queue)
 
     def is_card_eligible(self, card: Card) -> bool:
-        if card.id in self.in_flight:
+        if card.nid in self.generating_notes:
             return False
         return not is_card_fully_processed(card)
 
     async def run_batch(self, candidates: list[Card]) -> None:
         if self.is_stopped:
+            for card in candidates:
+                self.generating_notes.discard(card.nid)
             return
 
         logger.info(f"Starting review-time evaluation wave for {len(candidates)} cards")
@@ -214,7 +221,7 @@ class ReviewTimeEvaluator:
 
     async def run_card_task(self, card: Card) -> None:
         if self.is_stopped:
-            self.in_flight.discard(card.id)
+            self.generating_notes.discard(card.nid)
             return
 
         did_change = False
@@ -247,7 +254,7 @@ class ReviewTimeEvaluator:
                     f"Error prepping card {card.id}: {e}, {''.join(traceback.format_exception(type(e), e, e.__traceback__))}"
                 )
         finally:
-            self.in_flight.discard(card.id)
+            self.generating_notes.discard(card.nid)
 
         if self.is_stopped:
             return

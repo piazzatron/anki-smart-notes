@@ -19,9 +19,11 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import asyncio
+
 import aiohttp
 import pytest
-from fixtures import MockAppState, MockCard, MockConfig, MockProcessor
+from fixtures import MockAppState, MockCard, MockConfig, MockNote, MockProcessor
 
 from src.api_client import UserDisplayableError
 
@@ -72,7 +74,7 @@ def setup_review_time_evaluator(monkeypatch, current=None, queued=None, state="r
         queued = []
 
     processor = MockProcessor()
-    evaluator = src.review_time_evaluator.ReviewTimeEvaluator(processor)  # type: ignore
+    evaluator = src.review_time_evaluator.ReviewTimeEvaluator(processor, set())  # type: ignore
     monkeypatch.setattr(src.review_time_evaluator, "mw", MockMw(current, queued, state))
     monkeypatch.setattr(src.review_time_evaluator, "config", MockConfig())
     monkeypatch.setattr(
@@ -116,7 +118,7 @@ def test_get_queued_card_candidates_excludes_current_card(monkeypatch):
             MockCard(id=3, processed=True),
         ],
     )
-    evaluator.in_flight.add(4)
+    evaluator.generating_notes.add(4)
 
     candidates, hit_end_of_queue = evaluator.get_queued_card_candidates(MockCard(id=1))
 
@@ -137,7 +139,7 @@ def test_tick_filters_in_flight_and_processed_cards(monkeypatch):
         current=current,
         queued=queued,
     )
-    evaluator.in_flight.add(2)
+    evaluator.generating_notes.add(2)
     monkeypatch.setattr(
         review_time_evaluator,
         "run_async_in_background_with_sentry",
@@ -150,10 +152,71 @@ def test_tick_filters_in_flight_and_processed_cards(monkeypatch):
 
     evaluator.tick()
 
-    assert evaluator.in_flight == {2, 4}
+    assert evaluator.generating_notes == {2, 4}
     assert evaluator.wave_in_progress
     assert len(started_batches) == 1
     assert started_batches[0][1] is False
+
+
+def run_started_wave(monkeypatch, evaluator, review_time_evaluator) -> None:
+    """Ticks and runs the wave it starts to completion."""
+    started = []
+    monkeypatch.setattr(
+        review_time_evaluator,
+        "run_async_in_background_with_sentry",
+        lambda op, *args, **kwargs: started.append(op),
+    )
+    monkeypatch.setattr(review_time_evaluator, "run_on_main", lambda work: None)
+    evaluator.tick()
+    for op in started:
+        asyncio.run(op())
+
+
+def test_note_with_several_cards_generates_once(monkeypatch):
+    # A cloze or reversed note queues a card per deletion or template, and each
+    # card used to generate the whole note, charging once per card.
+    note = MockNote({"f1": "1"}, note_id=50)
+    evaluator, processor, review_time_evaluator = setup_review_time_evaluator(
+        monkeypatch,
+        current=MockCard(id=1, did=10, note=note),
+        queued=[
+            MockCard(id=2, did=10, note=note),
+            MockCard(id=3, did=10, note=note),
+            MockCard(id=4, did=40),
+        ],
+    )
+
+    run_started_wave(monkeypatch, evaluator, review_time_evaluator)
+
+    assert processor.processed_cards == [10, 40]
+    assert evaluator.generating_notes == set()
+
+
+@pytest.mark.asyncio
+async def test_stopped_wave_releases_its_notes(monkeypatch):
+    evaluator, processor, _ = setup_review_time_evaluator(monkeypatch)
+    evaluator.generating_notes.update({1, 2})
+
+    evaluator.stop()
+    await evaluator.run_batch([MockCard(id=1), MockCard(id=2)])
+
+    assert evaluator.generating_notes == set()
+    assert processor.processed_cards == []
+
+
+def test_skips_notes_add_time_generation_is_generating(monkeypatch):
+    evaluator, processor, review_time_evaluator = setup_review_time_evaluator(
+        monkeypatch,
+        current=MockCard(id=1, did=10),
+        queued=[MockCard(id=2, did=20)],
+    )
+    # Add-time generation holds note 1.
+    evaluator.generating_notes.add(1)
+
+    run_started_wave(monkeypatch, evaluator, review_time_evaluator)
+
+    assert processor.processed_cards == [20]
+    assert evaluator.generating_notes == {1}
 
 
 def test_tick_caps_wave_at_ten_cards_without_reducing_scheduler_lookahead(
@@ -174,7 +237,7 @@ def test_tick_caps_wave_at_ten_cards_without_reducing_scheduler_lookahead(
     evaluator.tick()
 
     assert review_time_evaluator.mw.col.sched.fetch_limits == [25]
-    assert evaluator.in_flight == {100, *range(1, 10)}
+    assert evaluator.generating_notes == {100, *range(1, 10)}
     assert len(started_batches) == 1
 
 
@@ -194,7 +257,7 @@ def test_tick_caps_queued_only_wave_at_ten_cards(monkeypatch):
 
     evaluator.tick()
 
-    assert evaluator.in_flight == set(range(1, 11))
+    assert evaluator.generating_notes == set(range(1, 11))
     assert len(started_batches) == 1
 
 
@@ -219,7 +282,7 @@ def test_tick_skips_tiny_top_off_when_queue_has_more_cards(monkeypatch):
     evaluator.tick()
 
     assert started_batches == []
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert not evaluator.wave_in_progress
 
 
@@ -240,7 +303,7 @@ def test_tick_processes_tiny_top_off_at_end_of_queue(monkeypatch):
     evaluator.tick()
 
     assert len(started_batches) == 1
-    assert evaluator.in_flight == {1}
+    assert evaluator.generating_notes == {1}
     assert evaluator.wave_in_progress
 
 
@@ -262,7 +325,7 @@ def test_tick_processes_initial_wave_from_overview(monkeypatch):
     evaluator.tick()
 
     assert len(started_batches) == 1
-    assert evaluator.in_flight == {1}
+    assert evaluator.generating_notes == {1}
     assert evaluator.wave_in_progress
 
 
@@ -312,7 +375,7 @@ def test_tick_ignores_non_review_states(monkeypatch):
     evaluator.tick()
 
     assert started_batches == []
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert not evaluator.wave_in_progress
 
 
@@ -333,7 +396,7 @@ def test_tick_ignores_stopped_evaluator(monkeypatch):
     evaluator.tick()
 
     assert started_batches == []
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert not evaluator.wave_in_progress
 
 
@@ -355,7 +418,7 @@ def test_current_card_bypasses_top_off_gate(monkeypatch):
     evaluator.tick()
 
     assert len(started_batches) == 1
-    assert evaluator.in_flight == {99}
+    assert evaluator.generating_notes == {99}
     assert evaluator.wave_in_progress
 
 
@@ -377,7 +440,7 @@ def test_pending_tick_refires_after_completion(monkeypatch):
 
     assert not evaluator.pending_tick
     assert evaluator.wave_in_progress
-    assert evaluator.in_flight == {1}
+    assert evaluator.generating_notes == {1}
     assert len(started_batches) == 1
 
 
@@ -400,7 +463,7 @@ def test_stopped_evaluator_drops_pending_tick(monkeypatch):
 
     assert not evaluator.pending_tick
     assert not evaluator.wave_in_progress
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert started_batches == []
 
 
@@ -422,7 +485,7 @@ def test_tick_clears_stale_pending_tick_when_starting_batch(monkeypatch):
 
     assert not evaluator.pending_tick
     assert evaluator.wave_in_progress
-    assert evaluator.in_flight == {1}
+    assert evaluator.generating_notes == {1}
     assert len(started_batches) == 1
 
 
@@ -450,7 +513,7 @@ async def test_run_batch_updates_state_for_each_card(monkeypatch):
         current=MockCard(id=1),
         queued=[],
     )
-    evaluator.in_flight.update({1, 2})
+    evaluator.generating_notes.update({1, 2})
     redraws = []
     monkeypatch.setattr(
         review_time_evaluator,
@@ -460,7 +523,7 @@ async def test_run_batch_updates_state_for_each_card(monkeypatch):
 
     await evaluator.run_batch([MockCard(id=1, did=10), MockCard(id=2, did=20)])
 
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert processor.processed_cards == [10, 20]
     assert len(redraws) == 2
 
@@ -487,7 +550,7 @@ async def test_run_card_task_logs_expected_errors_without_error_level(
         queued=[],
     )
     evaluator.processor = FailingProcessor()  # type: ignore[assignment]
-    evaluator.in_flight.add(1)
+    evaluator.generating_notes.add(1)
     error_logs = []
     info_logs = []
     redraws = []
@@ -499,7 +562,7 @@ async def test_run_card_task_logs_expected_errors_without_error_level(
 
     await evaluator.run_card_task(MockCard(id=1, did=10))
 
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert error_logs == []
     assert len(info_logs) == 1
     assert len(redraws) == 1
@@ -519,7 +582,7 @@ async def test_run_card_task_suppresses_shutdown_errors(monkeypatch):
             raise RuntimeError("CollectionNotOpen")
 
     evaluator.processor = ClosingProcessor()  # type: ignore[assignment]
-    evaluator.in_flight.add(1)
+    evaluator.generating_notes.add(1)
     error_logs = []
     redraws = []
     monkeypatch.setattr(review_time_evaluator.logger, "error", error_logs.append)
@@ -530,6 +593,6 @@ async def test_run_card_task_suppresses_shutdown_errors(monkeypatch):
 
     await evaluator.run_card_task(MockCard(id=1, did=10))
 
-    assert evaluator.in_flight == set()
+    assert evaluator.generating_notes == set()
     assert error_logs == []
     assert redraws == []
