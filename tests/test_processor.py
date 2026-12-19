@@ -1249,6 +1249,56 @@ async def test_cancelled_batch_does_not_stop_background_generation(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_batch_result_waits_for_progress_dialog_to_close(monkeypatch):
+    n = MockNote({"f1": "1", "f2": ""}, note_type=NOTE_TYPE_NAME)
+    processor = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=n,
+        prompts_map={"f2": "{{f1}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+    batch_results = []
+
+    class LingeringProgress(MockProgress):
+        # Anki closes a dialog shown under half a second ago a moment after
+        # finish(), not at once.
+        def finish(self) -> None:
+            pass
+
+    class MockMw:
+        col = SimpleNamespace(
+            db=FakeAnkiDb(cards=[(1, 1, 1)]), get_note=lambda note_id: n
+        )
+        progress = LingeringProgress()
+
+    async def process_notes_batch(*args, **kwargs):
+        return [n], [], [], False
+
+    monkeypatch.setattr(src.note_proccessor, "mw", MockMw())
+    monkeypatch.setattr(src.utils.notes_utils, "mw", MockMw())
+    monkeypatch.setattr(processor, "_assert_valid_app_mode", lambda: True)
+    monkeypatch.setattr(processor, "_process_notes_batch", process_notes_batch)
+    monkeypatch.setattr(src.note_proccessor, "bump_usage_counter", lambda: None)
+    monkeypatch.setattr(src.note_proccessor, "is_capacity_remaining", lambda: True)
+    monkeypatch.setattr(src.note_proccessor, "run_on_main", lambda work: work())
+    run_background_ops_as_tasks(monkeypatch, src.note_proccessor)
+
+    processor.process_cards_with_progress([1], on_success=batch_results.append)
+    await asyncio.sleep(0)
+
+    # The result box would open over the still-showing progress dialog and hold
+    # it on screen until dismissed.
+    assert batch_results == []
+
+    MockMw.progress.close()
+
+    assert batch_results == [
+        BatchResult(updated=[n], failed=[], skipped=[], total=1, cancelled=False)
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("target_field", [None, "f2"])
 async def test_cycle_in_stored_fields_does_not_hang(target_field, monkeypatch):
     # Saves reject cycles, so simulate one that reached the database another way.

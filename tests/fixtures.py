@@ -228,16 +228,33 @@ class MockProcessor:
 
 
 class MockProgress:
-    """mw.progress for batch processing. cancel_requested drives want_cancel()."""
+    """mw.progress for batch processing. cancel_requested drives want_cancel(), and
+    single_shot holds its callback while the progress dialog is open, as Anki does."""
 
     def __init__(self, cancel_requested: bool = False) -> None:
         self.cancel_requested = cancel_requested
+        self.shown = False
+        self.waiting: list[Callable[[], None]] = []
 
     def start(self, **kwargs: Any) -> None:
-        pass
+        self.shown = True
 
     def finish(self) -> None:
-        pass
+        self.close()
+
+    def close(self) -> None:
+        self.shown = False
+        waiting, self.waiting = self.waiting, []
+        for func in waiting:
+            func()
+
+    def single_shot(
+        self, ms: int, func: Callable[[], None], requires_collection: bool = True
+    ) -> None:
+        if self.shown:
+            self.waiting.append(func)
+        else:
+            func()
 
     def update(self, **kwargs: Any) -> None:
         pass

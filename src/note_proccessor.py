@@ -19,6 +19,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 import asyncio
 import contextlib
+import functools
 import threading
 import traceback
 from collections.abc import Callable, Sequence
@@ -180,16 +181,22 @@ class NoteProcessor:
             if not mw or not mw.col:
                 return
             refresh_account_if_trial_ended(open_screen=True)
-            if on_success:
-                on_success(
-                    BatchResult(
-                        updated=updated,
-                        failed=failed,
-                        skipped=skipped,
-                        total=len(note_ids),
-                        cancelled=cancel.is_set(),
-                    )
-                )
+            if not on_success:
+                return
+            result = BatchResult(
+                updated=updated,
+                failed=failed,
+                skipped=skipped,
+                total=len(note_ids),
+                cancelled=cancel.is_set(),
+            )
+            # A batch that ends within half a second of its progress dialog showing
+            # has Anki close that dialog a moment later, and a modal result box
+            # opened first holds it on screen until dismissed. single_shot waits
+            # until the progress has closed.
+            mw.progress.single_shot(
+                0, functools.partial(on_success, result), requires_collection=False
+            )
 
         def on_failure(e: Exception) -> None:
             self.batch_in_progress = False
