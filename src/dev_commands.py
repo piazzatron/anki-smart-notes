@@ -179,22 +179,37 @@ def close_windows(payload: dict[str, Any]) -> dict[str, Any]:
     return {"closed": [w.windowTitle() for w in windows]}
 
 
-def resize_window(payload: dict[str, Any]) -> dict[str, Any]:
+async def resize_window(payload: dict[str, Any]) -> dict[str, Any]:
     """Resizes the one visible window whose title contains `window` to `width`
-    by `height`, as dragging its corner would."""
-    title: str = payload["window"]
-    windows = [
-        w
-        for w in QApplication.topLevelWidgets()
-        if w.isVisible() and title in w.windowTitle()
-    ]
-    if len(windows) != 1:
-        raise ValueError(
-            f"Expected one window titled *{title}*, found {[w.windowTitle() for w in windows]}"
-        )
-    window = windows[0]
-    window.resize(int(payload["width"]), int(payload["height"]))
-    return {"window": window.windowTitle(), "size": [window.width(), window.height()]}
+    by `height`, as dragging its corner would, and returns once it has painted
+    at its new size, so a screenshot right after shows the new layout."""
+
+    def resize() -> dict[str, Any]:
+        title: str = payload["window"]
+        windows = [
+            w
+            for w in QApplication.topLevelWidgets()
+            if w.isVisible() and title in w.windowTitle()
+        ]
+        if len(windows) != 1:
+            raise ValueError(
+                f"Expected one window titled *{title}*, found {[w.windowTitle() for w in windows]}"
+            )
+        window = windows[0]
+        window.resize(int(payload["width"]), int(payload["height"]))
+        # Painted now rather than on a later turn of the event loop, which a busy
+        # Browser can hold back past the next screenshot (a half-drawn window).
+        window.repaint()
+        return {
+            "window": window.windowTitle(),
+            "size": [window.width(), window.height()],
+        }
+
+    resized = await _on_main(lambda done: done(resize()))
+    # Its web views (the editor) redraw at the new size in Chromium's own
+    # process, which tells Qt nothing when that frame is up.
+    await asyncio.sleep(0.5)
+    return resized
 
 
 def set_language(payload: dict[str, Any]) -> dict[str, Any]:
