@@ -487,7 +487,9 @@ def on_main_window(processor: NoteProcessor):
         return
     load_web_catalog(web_loader.catalog_folder())
 
-    mw.form.menubar.addMenu(_smart_notes_menu(mw, "main"))
+    mw.form.menubar.insertMenu(
+        mw.form.menuHelp.menuAction(), _smart_notes_menu(mw, "main")
+    )
     # On macOS the menu bar belongs to the focused window. Windows without one of
     # their own, like the Add and Edit dialogs, show this parentless one.
     if is_mac:
@@ -575,7 +577,9 @@ def on_browser_menus_did_init(b: browser.Browser) -> None:  # type: ignore
     """Gives the Browser the Smart Notes menu too: on macOS the menu bar belongs
     to the focused window, so the main window's menu is gone while the Browser
     is in front."""
-    b.form.menubar.addMenu(_smart_notes_menu(b, "browser"))
+    b.form.menubar.insertMenu(
+        b.form.menu_Help.menuAction(), _smart_notes_menu(b, "browser")
+    )
 
 
 @_with_processor  # type: ignore
