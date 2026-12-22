@@ -172,6 +172,7 @@ def build_generation_defaults(defaults: GenerationDefaults) -> GenerationDefault
             provider=defaults.image.provider,
             model=defaults.image.model,
             stripHtml=defaults.image.strip_html,
+            imageStyle=defaults.image.image_style,
         ),
     )
 
@@ -520,5 +521,6 @@ def _smart_field_dto(field: SmartField) -> SmartFieldDto:
             model=settings.model,
             usesDefaultGenerationSettings=settings.uses_default_generation_settings,
             stripHtml=settings.strip_html,
+            imageStyle=settings.image_style,
         ),
     )

@@ -29,6 +29,7 @@ from .providers import (
     ChatReasoningLevel,
     ImageModels,
     ImageProviders,
+    ImageStyle,
     SmartFieldType,
     TTSModels,
     TTSProviders,
@@ -56,6 +57,7 @@ class ImageGenerationSettings:
     provider: ImageProviders
     model: ImageModels
     strip_html: bool
+    image_style: ImageStyle
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,7 @@ class ImageSmartFieldSettings:
     prompt_text: str
     provider: ImageProviders
     model: ImageModels
+    image_style: ImageStyle
     uses_default_generation_settings: bool = False
     strip_html: bool = True
 

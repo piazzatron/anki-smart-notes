@@ -21,7 +21,7 @@ from typing import Any, Optional, TypedDict
 
 from .api_client import api
 from .constants import IMAGE_PROVIDER_TIMEOUT_SEC
-from .models import GenerationSurface, ImageModels, ImageProviders
+from .models import GenerationSurface, ImageModels, ImageProviders, ImageStyle
 from .models.providers import generation_extra
 
 
@@ -36,6 +36,7 @@ class ImageProvider:
         prompt: str,
         model: ImageModels,
         provider: ImageProviders,
+        style: ImageStyle,
         note_id: Optional[str],
         surface: GenerationSurface,
         field: Optional[str] = None,
@@ -44,6 +45,7 @@ class ImageProvider:
             "provider": provider,
             "model": model,
             "prompt": prompt,
+            "style": style,
         }
         args["extra"] = generation_extra(surface, field)
 

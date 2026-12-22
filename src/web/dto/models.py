@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         ChatReasoningLevel,
         ImageModels,
         ImageProviders,
+        ImageStyle,
         TTSModels,
         TTSProviders,
     )
@@ -73,6 +74,7 @@ class ImageGenerationSettingsDto(TypedDict):
     provider: ImageProviders
     model: ImageModels
     stripHtml: bool
+    imageStyle: ImageStyle
 
 
 class GenerationDefaultsDto(TypedDict):
@@ -120,6 +122,7 @@ class ImageSmartFieldSettingsDto(TypedDict):
     model: ImageModels
     usesDefaultGenerationSettings: bool
     stripHtml: bool
+    imageStyle: ImageStyle
 
 
 class SmartFieldBaseDto(TypedDict):

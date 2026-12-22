@@ -345,6 +345,104 @@ def test_retired_image_models_migrate_to_gpt_image_25(
     assert custom_row == ("openai", "gpt-image-2.5-flare-low")
 
 
+def migrate_around(
+    tmp_path: Path, migration_id: str, has_image_fields: bool
+) -> sqlite3.Connection:
+    """Migrates a database up to `migration_id`, adds a default-backed and a custom
+    image field if asked, runs the rest, and returns a connection to it."""
+    database_path = tmp_path / "smart_notes.sqlite3"
+    migrations_path = Path(__file__).parents[1] / "src" / "database" / "db_migrations"
+    migrations = read_migrations(str(migrations_path))
+    backend = get_sqlite_backend(str(database_path))
+    index = next(
+        i for i, migration in enumerate(migrations) if migration.id == migration_id
+    )
+
+    with backend.lock():
+        backend.apply_migrations(migrations[:index])
+
+    if has_image_fields:
+        conn = sqlite3.connect(database_path)
+        try:
+            for field_id, uses_defaults in [("default-backed", 1), ("custom", 0)]:
+                conn.execute(
+                    """
+                    INSERT INTO smart_fields (
+                        id, profile_name, note_type_id, deck_id, target_field_name,
+                        field_type, enabled, created_at, updated_at
+                    )
+                    VALUES (?, '__test__', 1, 1, ?, 'image', 1, 'now', 'now')
+                    """,
+                    (field_id, field_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO image_smart_field_settings (
+                        smart_field_id, prompt_text, uses_default_generation_settings,
+                        provider, model, strip_html
+                    )
+                    VALUES (?, 'draw {{Front}}', ?, ?, ?, ?)
+                    """,
+                    (field_id, uses_defaults)
+                    + (
+                        (None, None, None)
+                        if uses_defaults
+                        else ("openai", "gpt-image-2.5-flare-low", 1)
+                    ),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    with backend.lock():
+        backend.apply_migrations(migrations[index:])
+
+    return sqlite3.connect(database_path)
+
+
+@pytest.mark.parametrize("has_image_fields", [True, False])
+def test_image_style_migration_keeps_existing_image_users_unstyled(
+    tmp_path: Path, has_image_fields: bool
+) -> None:
+    conn = migrate_around(tmp_path, "0016_image_style", has_image_fields)
+    try:
+        default_style = conn.execute(
+            "SELECT image_style FROM default_image_generation_settings WHERE id = 1"
+        ).fetchone()[0]
+        field_styles = dict(
+            conn.execute(
+                "SELECT smart_field_id, image_style FROM image_smart_field_settings"
+            ).fetchall()
+        )
+    finally:
+        conn.close()
+
+    if has_image_fields:
+        # The default-backed field stays NULL and inherits the 'none' default.
+        assert default_style == "none"
+        assert field_styles == {"default-backed": None, "custom": "none"}
+    else:
+        assert default_style == "cartoon"
+
+
+@pytest.mark.parametrize(
+    ("has_image_fields", "default_model"),
+    [(True, ("openai", "gpt-image-2.5-flare-low")), (False, ("auto", "auto"))],
+)
+def test_image_auto_migration_keeps_existing_image_users_on_their_model(
+    tmp_path: Path, has_image_fields: bool, default_model: tuple[str, str]
+) -> None:
+    conn = migrate_around(tmp_path, "0017_image_auto_default", has_image_fields)
+    try:
+        default_row = conn.execute(
+            "SELECT provider, model FROM default_image_generation_settings"
+        ).fetchone()
+    finally:
+        conn.close()
+
+    assert default_row == default_model
+
+
 def test_profile_scope_migration_allows_same_field_in_different_profiles(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

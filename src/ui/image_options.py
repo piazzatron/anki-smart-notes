@@ -33,6 +33,8 @@ from .state_manager import StateManager
 from .ui_utils import default_form_layout, font_bold, font_small
 
 image_models_display: dict[str, str] = {
+    "auto": "Auto",
+    "flux-3-image-klein": "FLUX 3 Image Klein",
     "z-image-turbo": "Z-Image Turbo (0.3x Cost)",
     "nano-banana-2-lite": "Nano Banana 2 Lite (4x Cost)",
     "nano-banana-2.1": "Nano Banana 2.1 (5x Cost)",
@@ -43,14 +45,22 @@ image_models_display: dict[str, str] = {
 }
 
 providers_map: dict[ImageProviders, str] = {
+    "auto": "Auto",
     "openai": "OpenAI",
     "google": "Google",
     "replicate": "Other",
+    "runware": "FLUX",
 }
 
 # Display order: providers in this order, models within each provider in
 # image_provider_model_map order.
-provider_display_order: list[ImageProviders] = ["openai", "google", "replicate"]
+provider_display_order: list[ImageProviders] = [
+    "auto",
+    "openai",
+    "google",
+    "runware",
+    "replicate",
+]
 
 model_to_provider: dict[ImageModels, ImageProviders] = {
     model: provider

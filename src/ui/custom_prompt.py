@@ -367,6 +367,7 @@ class CustomImagePrompt(CustomPrompt):
                 input_text=prompt,
                 model=self.image_options.state.s["image_model"],
                 provider=self.image_options.state.s["image_provider"],
+                style="none",
                 strip_html=True,
                 surface="custom_field",
                 field=self._field_upper,

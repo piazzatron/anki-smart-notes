@@ -47,6 +47,7 @@ async def generate_media(kind: MediaKind, prompt: str) -> str:
             prompt=prompt,
             model=image.model,
             provider=image.provider,
+            style=image.image_style,
             note_id=None,
             surface="tutor",
         )

@@ -48,6 +48,7 @@ from ..models import (
     ImageGenerationSettings,
     ImageModels,
     ImageProviders,
+    ImageStyle,
     SmartFieldType,
     TTSGenerationSettings,
     TTSModels,
@@ -76,9 +77,10 @@ DEFAULT_TTS_GENERATION_SETTINGS = TTSGenerationSettings(
     voice_id="en-US-Standard-A",
 )
 DEFAULT_IMAGE_GENERATION_SETTINGS = ImageGenerationSettings(
-    provider="openai",
-    model="gpt-image-2.5-flare-low",
+    provider="auto",
+    model="auto",
     strip_html=True,
+    image_style="cartoon",
 )
 SMART_FIELD_TARGET_COLLISION_ERROR = (
     "A Smart Field already exists for that note type, deck, and field"
@@ -172,7 +174,7 @@ class SmartFieldService:
         with open_database() as conn:
             row = conn.execute(
                 """
-                SELECT provider, model, strip_html
+                SELECT provider, model, strip_html, image_style
                 FROM default_image_generation_settings
                 WHERE id = 1
                 """
@@ -187,15 +189,21 @@ class SmartFieldService:
             conn.execute(
                 """
                 INSERT INTO default_image_generation_settings (
-                    id, provider, model, strip_html
+                    id, provider, model, strip_html, image_style
                 )
-                VALUES (1, ?, ?, ?)
+                VALUES (1, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     provider = excluded.provider,
                     model = excluded.model,
-                    strip_html = excluded.strip_html
+                    strip_html = excluded.strip_html,
+                    image_style = excluded.image_style
                 """,
-                (settings.provider, settings.model, int(settings.strip_html)),
+                (
+                    settings.provider,
+                    settings.model,
+                    int(settings.strip_html),
+                    settings.image_style,
+                ),
             )
 
     @republish_state
@@ -222,7 +230,7 @@ class SmartFieldService:
             ).fetchone()
             image_row = conn.execute(
                 """
-                SELECT provider, model, strip_html
+                SELECT provider, model, strip_html, image_style
                 FROM default_image_generation_settings
                 WHERE id = 1
                 """
@@ -297,7 +305,8 @@ class SmartFieldService:
                     image.uses_default_generation_settings AS image_uses_default,
                     COALESCE(image.provider, image_defaults.provider) AS image_provider,
                     COALESCE(image.model, image_defaults.model) AS image_model,
-                    COALESCE(image.strip_html, image_defaults.strip_html) AS image_strip_html
+                    COALESCE(image.strip_html, image_defaults.strip_html) AS image_strip_html,
+                    COALESCE(image.image_style, image_defaults.image_style) AS image_style
                 FROM smart_fields sf
                 LEFT JOIN text_smart_field_settings chat ON chat.smart_field_id = sf.id
                 LEFT JOIN tts_smart_field_settings tts ON tts.smart_field_id = sf.id
@@ -715,6 +724,7 @@ class SmartFieldService:
                 prompt_text=cast(str, row["image_prompt"]),
                 provider=cast(ImageProviders, row["image_provider"]),
                 model=cast(ImageModels, row["image_model"]),
+                image_style=cast(ImageStyle, row["image_style"]),
                 uses_default_generation_settings=bool(row["image_uses_default"]),
                 strip_html=bool(row["image_strip_html"]),
             )
@@ -810,9 +820,9 @@ class SmartFieldService:
             """
             INSERT INTO image_smart_field_settings (
                 smart_field_id, prompt_text, uses_default_generation_settings,
-                provider, model, strip_html
+                provider, model, strip_html, image_style
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 smart_field_id,
@@ -825,6 +835,9 @@ class SmartFieldService:
                 None
                 if settings.uses_default_generation_settings
                 else int(settings.strip_html),
+                None
+                if settings.uses_default_generation_settings
+                else settings.image_style,
             ),
         )
 
@@ -898,6 +911,7 @@ def _image_generation_settings_from_row(row: sqlite3.Row) -> ImageGenerationSett
         provider=cast(ImageProviders, row["provider"]),
         model=cast(ImageModels, row["model"]),
         strip_html=bool(row["strip_html"]),
+        image_style=cast(ImageStyle, row["image_style"]),
     )
 
 

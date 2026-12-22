@@ -151,7 +151,9 @@ ElevenVoices = Literal["male-1", "male-2", "female-1", "female-2"]
 
 SmartFieldType = Literal["chat", "tts", "image"]
 
+AutoImageModels = Literal["auto"]
 ReplicateImageModels = Literal["z-image-turbo"]
+RunwareImageModels = Literal["flux-3-image-klein"]
 GoogleImageModels = Literal["nano-banana-2-lite", "nano-banana-2.1"]
 OpenAIImageModels = Literal[
     "gpt-image-2.5-flare-low",
@@ -159,9 +161,17 @@ OpenAIImageModels = Literal[
     "gpt-image-2.5-sunburst-low",
     "gpt-image-2.5-sunburst-medium",
 ]
-ImageModels = Union[ReplicateImageModels, GoogleImageModels, OpenAIImageModels]
+ImageModels = Union[
+    AutoImageModels,
+    ReplicateImageModels,
+    RunwareImageModels,
+    GoogleImageModels,
+    OpenAIImageModels,
+]
 
-ImageProviders = Literal["replicate", "google", "openai"]
+# Auto is resolved to one underlying image model on the server.
+ImageProviders = Literal["auto", "replicate", "runware", "google", "openai"]
+ImageStyle = Literal["none", "realistic", "cartoon"]
 
 openai_image_models: list[ImageModels] = [
     "gpt-image-2.5-flare-low",
@@ -174,14 +184,20 @@ google_image_models: list[ImageModels] = ["nano-banana-2-lite", "nano-banana-2.1
 
 replicate_image_models: list[ImageModels] = ["z-image-turbo"]
 
+runware_image_models: list[ImageModels] = ["flux-3-image-klein"]
+
 image_provider_model_map: dict[ImageProviders, list[ImageModels]] = {
+    "auto": ["auto"],
     "openai": openai_image_models,
     "google": google_image_models,
     "replicate": replicate_image_models,
+    "runware": runware_image_models,
 }
 
 # Ordered from cheapest to most expensive.
 all_image_models: list[ImageModels] = [
+    "auto",
+    "flux-3-image-klein",
     "z-image-turbo",
     "gpt-image-2.5-flare-low",
     "gpt-image-2.5-sunburst-low",
@@ -192,6 +208,8 @@ all_image_models: list[ImageModels] = [
 ]
 
 image_model_to_provider: dict[ImageModels, ImageProviders] = {
+    "auto": "auto",
+    "flux-3-image-klein": "runware",
     "z-image-turbo": "replicate",
     "nano-banana-2-lite": "google",
     "nano-banana-2.1": "google",

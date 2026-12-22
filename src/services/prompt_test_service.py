@@ -202,6 +202,7 @@ async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, An
             prompt=context.request.prompt,
             model=settings.model,
             provider=settings.provider,
+            style=settings.image_style,
             note_id=None,
             surface="prompt_test",
         )
@@ -211,6 +212,7 @@ async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, An
             input_text=context.request.prompt,
             model=settings.model,
             provider=settings.provider,
+            style=settings.image_style,
             strip_html=settings.strip_html,
             show_error_box=False,
             surface="prompt_test",

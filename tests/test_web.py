@@ -65,7 +65,10 @@ GENERATION_DEFAULTS = GenerationDefaults(
     ),
     tts=TTSGenerationSettings(provider="openai", model="tts-1", voice_id="alloy"),
     image=ImageGenerationSettings(
-        provider="replicate", model="z-image-turbo", strip_html=True
+        provider="replicate",
+        model="z-image-turbo",
+        strip_html=True,
+        image_style="cartoon",
     ),
 )
 SETTINGS_DTO: dto.SettingsDto = {
@@ -383,7 +386,12 @@ def test_build_state_shape():
             "stripHtml": False,
         },
         "tts": {"provider": "openai", "model": "tts-1", "voiceId": "alloy"},
-        "image": {"provider": "replicate", "model": "z-image-turbo", "stripHtml": True},
+        "image": {
+            "provider": "replicate",
+            "model": "z-image-turbo",
+            "stripHtml": True,
+            "imageStyle": "cartoon",
+        },
     }
     assert state["smartFields"] == [
         {
@@ -566,6 +574,7 @@ def test_parse_smart_field_create_image():
                 "model": "z-image-turbo",
                 "usesDefaultGenerationSettings": False,
                 "stripHtml": True,
+                "imageStyle": "realistic",
             },
         }
     )
@@ -574,6 +583,7 @@ def test_parse_smart_field_create_image():
         prompt_text="Illustrate {{Front}}",
         provider="replicate",
         model="z-image-turbo",
+        image_style="realistic",
         uses_default_generation_settings=False,
     )
 
@@ -669,6 +679,7 @@ def test_parse_generation_defaults_round_trips():
                 "provider": "replicate",
                 "model": "z-image-turbo",
                 "stripHtml": True,
+                "imageStyle": "cartoon",
             },
         }
     )
@@ -736,6 +747,7 @@ def test_parse_settings_round_trips():
                 prompt_text="Illustrate {{Front}}",
                 provider="replicate",
                 model="z-image-turbo",
+                image_style="realistic",
                 uses_default_generation_settings=False,
             ),
         ),
@@ -940,6 +952,7 @@ def test_parse_image_prompt_test_validates_settings():
                 "provider": "openai",
                 "model": "gpt-image-1.5-low",
                 "stripHtml": True,
+                "imageStyle": "none",
             },
         }
     )
@@ -947,8 +960,24 @@ def test_parse_image_prompt_test_validates_settings():
     assert parsed.card_id == 99
     assert parsed.prompt == "Illustrate {{Front}}"
     assert parsed.settings == ImageGenerationSettings(
-        provider="openai", model="gpt-image-1.5-low", strip_html=True
+        provider="openai",
+        model="gpt-image-1.5-low",
+        strip_html=True,
+        image_style="none",
     )
+
+
+@pytest.mark.parametrize("image_style", ["sketch", None])
+def test_parse_image_settings_rejects_an_unknown_style(image_style):
+    with pytest.raises(ValueError, match="imageStyle"):
+        dto.parse_image_generation_settings(
+            {
+                "provider": "openai",
+                "model": "gpt-image-1.5-low",
+                "stripHtml": True,
+                "imageStyle": image_style,
+            }
+        )
 
 
 def test_parse_tts_prompt_test_parses_card_and_settings():
@@ -1136,6 +1165,7 @@ async def test_image_prompt_service_returns_data_url_without_writing(monkeypatch
                 "provider": "openai",
                 "model": "gpt-image-1.5-low",
                 "stripHtml": True,
+                "imageStyle": "none",
             },
         }
     )
@@ -1310,6 +1340,7 @@ def test_image_prompt_service_requires_a_card_for_field_references():
                 "provider": "openai",
                 "model": "gpt-image-1.5-low",
                 "stripHtml": True,
+                "imageStyle": "none",
             },
         }
     )

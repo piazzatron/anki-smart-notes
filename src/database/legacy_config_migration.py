@@ -99,6 +99,7 @@ LEGACY_DEFAULT_IMAGE_GENERATION_SETTINGS = ImageGenerationSettings(
     provider="openai",
     model=cast(ImageModels, "gpt-image-1.5-low"),
     strip_html=True,
+    image_style="none",
 )
 
 
@@ -223,6 +224,7 @@ def smart_field_settings_from_prompt_parts(
             prompt_text=prompt,
             provider=extras.get("image_provider") or generation_defaults.image.provider,
             model=extras.get("image_model") or generation_defaults.image.model,
+            image_style=generation_defaults.image.image_style,
             uses_default_generation_settings=not extras.get("use_custom_model"),
         )
     return ChatSmartFieldSettings(
@@ -335,6 +337,7 @@ def _migrate_legacy_generation_defaults_config(
                 or LEGACY_DEFAULT_IMAGE_GENERATION_SETTINGS.model,
             ),
             strip_html=True,
+            image_style=LEGACY_DEFAULT_IMAGE_GENERATION_SETTINGS.image_style,
         ),
     )
 

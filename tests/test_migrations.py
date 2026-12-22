@@ -205,7 +205,8 @@ def test_run_migrations_moves_remapped_model_names_to_real_names(
             "note_types": {
                 "Basic": {
                     str(DECK_ID): {
-                        "fields": {"Back": "{{Front}}"},
+                        # An image field, so the image defaults stay off Auto.
+                        "fields": {"Back": "{{Front}}", "Picture": "{{Front}}"},
                         "extras": {
                             "Back": {
                                 "automatic": True,
@@ -220,7 +221,12 @@ def test_run_migrations_moves_remapped_model_names_to_real_names(
                                 "tts_voice": None,
                                 "image_provider": None,
                                 "image_model": None,
-                            }
+                            },
+                            "Picture": {
+                                "automatic": True,
+                                "type": "image",
+                                "use_custom_model": False,
+                            },
                         },
                     }
                 }

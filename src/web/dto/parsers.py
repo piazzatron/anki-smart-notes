@@ -19,11 +19,12 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 from anki.cards import CardId
 from anki.decks import DeckId
 
+from ...models.providers import ImageStyle
 from ...models.smart_fields import (
     ChatGenerationSettings,
     ChatSmartFieldSettings,
@@ -144,6 +145,7 @@ def parse_smart_field_create(payload: dict[str, Any]) -> SmartFieldCreate:
             prompt_text=image["promptText"],
             provider=image["provider"],
             model=image["model"],
+            image_style=_image_style(image["imageStyle"]),
             uses_default_generation_settings=image["usesDefaultGenerationSettings"],
             strip_html=image["stripHtml"],
         )
@@ -357,8 +359,17 @@ def parse_chat_generation_settings(payload: dict[str, Any]) -> ChatGenerationSet
 def parse_image_generation_settings(payload: dict[str, Any]) -> ImageGenerationSettings:
     raw = cast(ImageGenerationSettingsDto, payload)
     return ImageGenerationSettings(
-        provider=raw["provider"], model=raw["model"], strip_html=raw["stripHtml"]
+        provider=raw["provider"],
+        model=raw["model"],
+        strip_html=raw["stripHtml"],
+        image_style=_image_style(raw["imageStyle"]),
     )
+
+
+def _image_style(value: object) -> ImageStyle:
+    if value not in get_args(ImageStyle):
+        raise ValueError(f"imageStyle must be one of {get_args(ImageStyle)}")
+    return cast(ImageStyle, value)
 
 
 def parse_tts_generation_settings(payload: dict[str, Any]) -> TTSGenerationSettings:

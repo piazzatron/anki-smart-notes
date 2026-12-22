@@ -98,6 +98,7 @@ def test_round_trips_typed_smart_fields() -> None:
                 prompt_text="Draw {{Front}}",
                 provider="openai",
                 model="gpt-image-1.5-low",
+                image_style="realistic",
             ),
         ),
     )
@@ -152,6 +153,39 @@ def test_strip_html_follows_defaults_unless_the_field_pins_its_own() -> None:
         if isinstance(field.settings, ChatSmartFieldSettings)
     }
     assert strip_html == {"Back": False, "Pinned": True}
+
+
+def test_image_style_follows_defaults_unless_the_field_pins_its_own() -> None:
+    from dataclasses import replace
+
+    service = smart_field_service_for_profile()
+    for target, uses_defaults in [("Picture", True), ("Pinned", False)]:
+        service.create_smart_field(
+            SmartFieldCreate(
+                note_type_id=NOTE_TYPE_ID,
+                deck_id=1,
+                target_field_name=target,
+                enabled=True,
+                settings=ImageSmartFieldSettings(
+                    prompt_text="Draw {{Front}}",
+                    provider="openai",
+                    model="gpt-image-1.5-low",
+                    image_style="realistic",
+                    uses_default_generation_settings=uses_defaults,
+                ),
+            )
+        )
+
+    service.save_image_defaults(
+        replace(service.get_image_defaults(), image_style="none")
+    )
+
+    image_style = {
+        field.target_field_name: field.settings.image_style
+        for field in service.get_all_smart_fields()
+        if isinstance(field.settings, ImageSmartFieldSettings)
+    }
+    assert image_style == {"Picture": "none", "Pinned": "realistic"}
 
 
 def test_get_smart_fields_for_note_applies_global_fallback_with_deck_override() -> None:
@@ -291,6 +325,7 @@ def test_update_smart_field_uses_id_when_target_changes() -> None:
                 prompt_text="updated",
                 provider="openai",
                 model="gpt-image-1.5-low",
+                image_style="realistic",
             ),
         )
     )
@@ -736,6 +771,7 @@ def _image_field(target: str, prompt: str, deck_id: int = 1) -> SmartFieldCreate
             prompt_text=prompt,
             provider="openai",
             model="gpt-image-1.5-low",
+            image_style="realistic",
         ),
     )
 

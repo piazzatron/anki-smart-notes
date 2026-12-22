@@ -1473,7 +1473,10 @@ async def test_free_plan_falls_back_to_auto_and_free_voices(
             voice_id="ja-JP-Neural2-C",
         ),
         "Picture": ImageSmartFieldSettings(
-            prompt_text="Draw {{Front}}", provider="replicate", model="flux-dev"
+            prompt_text="Draw {{Front}}",
+            provider="replicate",
+            model="flux-dev",
+            image_style="realistic",
         ),
     }.items():
         smart_field_service.create_smart_field(
@@ -1743,3 +1746,72 @@ async def test_voice_fields_never_read_sound_tags(front, spoken, monkeypatch):
 
     assert [tts["input"] for tts in providers.tts] == spoken
     assert bool(note["Audio"]) == bool(spoken)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("uses_defaults", "sent"),
+    [
+        # A new install's defaults are Auto.
+        (True, ("auto", "auto", "realistic")),
+        (False, ("openai", "gpt-image-2.5-flare-low", "cartoon")),
+    ],
+)
+async def test_image_request_sends_the_fields_resolved_settings(
+    uses_defaults, sent, monkeypatch
+):
+    from dataclasses import replace
+
+    import src.app_state
+    import src.dag
+    import src.field_resolver
+    import src.image_provider
+    from src.field_resolver import FieldResolver
+    from src.models.smart_fields import ImageSmartFieldSettings, SmartFieldCreate
+    from src.note_proccessor import NoteProcessor
+    from src.services.smart_field_service import smart_field_service
+
+    smart_field_service.save_image_defaults(
+        replace(smart_field_service.get_image_defaults(), image_style="realistic")
+    )
+    smart_field_service.create_smart_field(
+        SmartFieldCreate(
+            note_type_id=NOTE_TYPE_ID,
+            deck_id=DECK_ID,
+            target_field_name="Picture",
+            enabled=True,
+            settings=ImageSmartFieldSettings(
+                prompt_text="Draw {{Front}}",
+                provider="openai",
+                model="gpt-image-2.5-flare-low",
+                image_style="cartoon",
+                uses_default_generation_settings=uses_defaults,
+            ),
+        )
+    )
+    note = MockNote({"Front": "dog", "Picture": ""})
+    get_api_response = AsyncMock(
+        return_value=SimpleNamespace(_body=b"image", content_type="image/png")
+    )
+    media = MagicMock()
+    media.write_data.side_effect = lambda name, data: name
+    config = MockConfig()
+    monkeypatch.setattr(src.image_provider.api, "get_api_response", get_api_response)
+    monkeypatch.setattr(src.dag, "get_fields", lambda _: note.fields())
+    monkeypatch.setattr(src.app_state, "config", config)
+    monkeypatch.setattr(src.app_state, "app_state", MockAppState("medium"))
+    monkeypatch.setattr(src.field_resolver, "mw", MagicMock(col=MagicMock(media=media)))
+    resolver = FieldResolver(
+        openai_provider=MockOpenAIClient(),
+        chat_provider=RecordingProviders(),
+        tts_provider=RecordingProviders(),
+        image_provider=src.image_provider.ImageProvider(),
+    )  # type: ignore
+
+    await NoteProcessor(field_resolver=resolver, config=config).process_note(
+        note, deck_id=DECK_ID, surface="editor_edit"
+    )
+
+    assert note["Picture"]
+    args = get_api_response.await_args.kwargs["args"]
+    assert (args["provider"], args["model"], args["style"]) == sent
