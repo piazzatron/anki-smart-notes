@@ -279,7 +279,7 @@ def reviewer_card(_payload: dict[str, Any]) -> dict[str, Any]:
 
 def remove_note_type(payload: dict[str, Any]) -> dict[str, Any]:
     """Deletes the note type with this name, and its notes, if there is one,
-    so a flow that has the Tutor create it starts afresh."""
+    so a flow starts without the ones earlier flows made."""
     assert mw and mw.col
     note_type = mw.col.models.by_name(str(payload["name"]))
     if note_type is not None:
