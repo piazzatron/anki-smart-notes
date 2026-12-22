@@ -34,6 +34,7 @@ class ChatProvider:
         provider: ChatProviders,
         note_id: Optional[str],
         surface: GenerationSurface,
+        field: Optional[str] = None,
         web_search: bool = False,
         reasoning_level: ChatReasoningLevel = "off",
     ) -> str:
@@ -44,7 +45,7 @@ class ChatProvider:
             "web_search": web_search,
             "reasoning_level": reasoning_level,
         }
-        args["extra"] = generation_extra(surface)
+        args["extra"] = generation_extra(surface, field)
 
         response = await api.get_api_response(
             path="chat",

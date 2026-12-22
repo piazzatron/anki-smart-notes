@@ -27,6 +27,7 @@ from anki.notes import Note
 
 from .logger import logger
 from .media_utils import ext_from_content_type, write_media
+from .telemetry import track_event
 from .ui.ui_utils import show_message_box
 from .utils import run_on_main
 from .utils.notes_utils import get_note_type
@@ -81,6 +82,17 @@ def _ext_from_url_or_content_type(url: str, content_type: str) -> str:
     return ext_from_content_type(content_type)
 
 
+def _failure_reason(error: Optional[str]) -> str:
+    """The failure without its text, which can hold the URL."""
+    if error and error.startswith("HTTP "):
+        return error.replace("HTTP ", "http_")
+    return "empty" if error == "Empty response" else "network"
+
+
+def _track_failure(reason: str) -> None:
+    run_on_main(lambda: track_event("web_image_failed", {"reason": reason}))
+
+
 async def download_and_embed_images(
     text: str, note: Note, field: str, show_error_box: bool = True
 ) -> str:
@@ -106,6 +118,7 @@ async def download_and_embed_images(
         result, error = await _download_image(url)
         if not result:
             logger.debug(f"Download failed for {url}: {error}")
+            _track_failure(_failure_reason(error))
             if show_error_box:
                 run_on_main(
                     lambda url=url, error=error: show_message_box(
@@ -121,6 +134,7 @@ async def download_and_embed_images(
         path = write_media(filename, data)
         if not path:
             logger.debug(f"Failed to write media for: {filename}")
+            _track_failure("write_failed")
             continue
 
         logger.debug(f"Saved image as: {path}")

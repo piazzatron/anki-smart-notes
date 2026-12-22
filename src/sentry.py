@@ -91,7 +91,9 @@ class Sentry:
             # Traceback locals can contain JWTs, headers, and private note contents.
             include_local_variables=False,
             environment="production" if is_production() else "development",
-            integrations=[LoggingIntegration(level=logging.DEBUG)],
+            # Log lines go along with an event as breadcrumbs. Debug ones can hold
+            # prompts and answers (users can turn debug logging on), so they stay.
+            integrations=[LoggingIntegration(level=logging.INFO)],
             before_send=before_send,
         )
         hub = sentry_sdk.Hub(client)

@@ -28,6 +28,7 @@ from .api_client import NETWORK_ERRORS, OutOfCreditsError, UserDisplayableError
 from .app_state import app_state, can_generate_in_background
 from .config import config
 from .generation_access import refresh_account_if_trial_ended
+from .generation_events import BackgroundOutcomes, SkipReason
 from .logger import logger
 from .note_proccessor import NoteProcessor
 from .sentry import run_async_in_background_with_sentry
@@ -59,6 +60,7 @@ class AddTimeEvaluator:
     def __init__(self, processor: NoteProcessor, generating_notes: set[NoteId]) -> None:
         self.processor = processor
         self.generating_notes = generating_notes
+        self.outcomes = BackgroundOutcomes("add_time")
         self.in_flight = 0
         self.is_stopped = False
 
@@ -95,6 +97,7 @@ class AddTimeEvaluator:
             logger.debug(
                 f"Skipping add-time generation for note {added_note.id}: {MAX_IN_FLIGHT} notes already generating"
             )
+            self.outcomes.skipped(added_note.id, ["too_many_at_once"])
             return
 
         if added_note.id in self.generating_notes:
@@ -140,16 +143,19 @@ class AddTimeEvaluator:
             self.generating_notes.discard(card.nid)
             return
 
+        skipped: list[SkipReason] = []
         try:
             await self.processor.process_note(
                 card.note(),
                 deck_id=card.did,
                 surface="add_time",
                 overwrite_fields=False,
+                skipped=skipped,
             )
         except OutOfCreditsError:
             raise
         except Exception as e:
+            self.outcomes.failed(e)
             if self.is_stopped:
                 logger.info(
                     f"Stopped add-time task for note {card.nid} during profile cleanup"
@@ -166,16 +172,23 @@ class AddTimeEvaluator:
                 )
         finally:
             self.generating_notes.discard(card.nid)
+            self.outcomes.skipped(card.nid, skipped)
 
     def on_complete(self, _: Any) -> None:
         if self.is_stopped:
             return
-        self.in_flight -= 1
+        self._release_slot()
         refresh_account_if_trial_ended(open_screen=False)
 
     def on_complete_error(self, e: Exception) -> None:
         if self.is_stopped:
             return
-        self.in_flight -= 1
+        self._release_slot()
         if isinstance(e, OutOfCreditsError):
             app_state.update_account_state()
+
+    def _release_slot(self) -> None:
+        self.in_flight -= 1
+        # Once the last note is done, so adding many notes is a few events
+        if self.in_flight == 0:
+            self.outcomes.send()

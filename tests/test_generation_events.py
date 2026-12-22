@@ -122,3 +122,25 @@ def test_batch_skips_are_one_event_per_reason(sent):
             {"reason": "no_smart_fields", "surface": "browser_batch", "count": 2},
         ),
     ]
+
+
+def test_background_outcomes_send_each_skip_once_and_every_failure(sent):
+    from src.generation_events import BackgroundOutcomes
+
+    outcomes = BackgroundOutcomes("review_time")
+    # Review looks at note 1 on every tick, with its input still empty
+    for _ in range(3):
+        outcomes.skipped(1, ["inputs_empty", "target_filled"])
+        outcomes.failed(TimeoutError())
+        # A server's refusal is the server's own generation_failed
+        outcomes.failed(ValueError("refused"))
+        outcomes.send()
+
+    skip = {"reason": "inputs_empty", "surface": "review_time", "count": 1}
+    failure = {"reason": "timeout", "surface": "review_time", "count": 1}
+    assert sent == [
+        ("generation_skipped", skip),
+        ("generation_failed_client", failure),
+        ("generation_failed_client", failure),
+        ("generation_failed_client", failure),
+    ]

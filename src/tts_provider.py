@@ -33,6 +33,7 @@ class TTSProvider:
         provider: TTSProviders,
         voice: str,
         surface: GenerationSurface,
+        field: Optional[str] = None,
         note_id: Optional[str] = None,
     ) -> bytes:
         args: dict[str, Any] = {
@@ -42,7 +43,7 @@ class TTSProvider:
             "voice": voice,
             "stripHtml": True,
         }
-        args["extra"] = generation_extra(surface)
+        args["extra"] = generation_extra(surface, field)
 
         response = await api.get_api_response(
             path="tts",

@@ -156,6 +156,7 @@ class FieldResolver:
                 provider=voice.provider,
                 show_error_box=show_error_box,
                 surface=surface,
+                field=node.field_upper,
             )
 
             if not tts_response:
@@ -188,6 +189,7 @@ class FieldResolver:
                 reasoning_level=settings.reasoning_level,
                 show_error_box=show_error_box,
                 surface=surface,
+                field=node.field_upper,
             )
 
         elif field_type == "image":
@@ -214,6 +216,7 @@ class FieldResolver:
                 strip_html=settings.strip_html,
                 show_error_box=show_error_box,
                 surface=surface,
+                field=node.field_upper,
             )
             if not image_response:
                 return None
@@ -236,6 +239,7 @@ class FieldResolver:
         should_convert_to_html: bool,
         strip_html: bool,
         surface: GenerationSurface,
+        field: Optional[str] = None,
         web_search: bool = False,
         reasoning_level: ChatReasoningLevel = "off",
         show_error_box: bool = True,
@@ -262,6 +266,7 @@ class FieldResolver:
                 web_search=web_search,
                 reasoning_level=reasoning_level,
                 surface=surface,
+                field=field,
             )
         elif has_legacy_openai_access():
             logger.debug("On legacy path....")
@@ -299,6 +304,7 @@ class FieldResolver:
         provider: TTSProviders,
         voice: str,
         surface: GenerationSurface,
+        field: Optional[str] = None,
         show_error_box: bool = True,
     ) -> Optional[bytes]:
         # The server strips HTML from TTS input itself, before it bills.
@@ -320,6 +326,7 @@ class FieldResolver:
             voice=voice,
             note_id=_server_note_id(note),
             surface=surface,
+            field=field,
         )
 
     async def get_image_response(
@@ -330,6 +337,7 @@ class FieldResolver:
         provider: ImageProviders,
         strip_html: bool,
         surface: GenerationSurface,
+        field: Optional[str] = None,
         show_error_box: bool = True,
     ) -> Optional[ImageResponse]:
         if not is_capacity_remaining():
@@ -347,6 +355,7 @@ class FieldResolver:
             provider=provider,
             note_id=_server_note_id(note),
             surface=surface,
+            field=field,
         )
 
 

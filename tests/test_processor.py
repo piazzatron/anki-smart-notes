@@ -71,6 +71,7 @@ class MockChatClient:
         provider: str,
         note_id: int,
         surface: object,
+        field: Any = None,
         retry_count: int = 0,
         web_search: bool = False,
         reasoning_level: str = "off",
@@ -1596,9 +1597,15 @@ async def test_free_plan_falls_back_to_auto_and_free_voices(
 def test_generation_extra_keeps_the_source_older_servers_read(surface, source):
     from src.models.providers import generation_extra
 
+    # Without a field there's no key at all: servers reject a null one
     assert generation_extra(surface) == {
         "generation_source": source,
         "surface": surface,
+    }
+    assert generation_extra(surface, "Back") == {
+        "generation_source": source,
+        "surface": surface,
+        "field": "Back",
     }
 
 

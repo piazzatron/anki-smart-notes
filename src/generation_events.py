@@ -41,6 +41,7 @@ SkipReason = Literal[
     "free_plan_lock",
     "trial_ended",
     "locked_app",
+    "too_many_at_once",
 ]
 # Why a generation never got an answer from the server
 FailReason = Literal["network", "timeout"]
@@ -90,6 +91,38 @@ def track_reason_counts(
     track = track_skipped if event == "skipped" else track_failed
     for reason, count in counts.items():
         track(reason, surface, count)
+
+
+class BackgroundOutcomes:
+    """Why add-time or review-time generation left notes unfilled, which nobody
+    sees happen: gathered per note and sent as one event per reason. A note's skip
+    is sent once per Anki session, since review looks at the same upcoming cards
+    again and again."""
+
+    def __init__(self, surface: GenerationSurface) -> None:
+        self._surface: GenerationSurface = surface
+        self._seen_skips: set[tuple[int, SkipReason]] = set()
+        self._skips: list[SkipReason] = []
+        self._failures: list[FailReason] = []
+
+    def skipped(self, note_id: int, reasons: Iterable[SkipReason]) -> None:
+        for reason in reasons:
+            # A field that's already filled is what background generation wants
+            if reason == "target_filled" or (note_id, reason) in self._seen_skips:
+                continue
+            self._seen_skips.add((note_id, reason))
+            self._skips.append(reason)
+
+    def failed(self, error: BaseException) -> None:
+        reason = failure_reason(error)
+        if reason:
+            self._failures.append(reason)
+
+    def send(self) -> None:
+        skips, self._skips = self._skips, []
+        failures, self._failures = self._failures, []
+        track_reason_counts("skipped", skips, self._surface)
+        track_reason_counts("failed", failures, self._surface)
 
 
 @dataclass

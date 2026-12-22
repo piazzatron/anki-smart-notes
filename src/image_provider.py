@@ -38,13 +38,14 @@ class ImageProvider:
         provider: ImageProviders,
         note_id: Optional[str],
         surface: GenerationSurface,
+        field: Optional[str] = None,
     ) -> ImageResponse:
         args: dict[str, Any] = {
             "provider": provider,
             "model": model,
             "prompt": prompt,
         }
-        args["extra"] = generation_extra(surface)
+        args["extra"] = generation_extra(surface, field)
 
         response = await api.get_api_response(
             path="image",

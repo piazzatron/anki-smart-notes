@@ -123,6 +123,13 @@ def run_jobs(env) -> None:
 
 
 def test_bulk_add_beyond_limit_is_skipped(monkeypatch):
+    import src.generation_events
+
+    sent = []
+    monkeypatch.setattr(src.generation_events, "run_on_main", lambda work: work())
+    monkeypatch.setattr(
+        src.generation_events, "track_event", lambda *event: sent.append(event)
+    )
     env = setup_add_time_evaluator(monkeypatch)
     add_notes(env, [AddedNote(i, did=i) for i in range(1, 26)])
     fire_starts(env)
@@ -134,6 +141,9 @@ def test_bulk_add_beyond_limit_is_skipped(monkeypatch):
 
     assert env.processor.processed_cards == list(range(1, 11))
     assert env.evaluator.in_flight == 0
+    # One event for the 15 left out, not one each
+    skipped = {"reason": "too_many_at_once", "surface": "add_time", "count": 15}
+    assert sent == [("generation_skipped", skipped)]
 
     # Slots free up once generation finishes.
     add_notes(env, [AddedNote(100, did=100)])

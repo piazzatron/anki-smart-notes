@@ -37,17 +37,28 @@ GenerationSurface = Literal[
 ]
 
 
-class GenerationExtra(TypedDict):
+class GenerationTarget(TypedDict, total=False):
+    # The field generated into, left out when the result goes nowhere yet
+    field: str
+
+
+class GenerationExtra(GenerationTarget):
     generation_source: GenerationSource
     surface: GenerationSurface
 
 
-def generation_extra(surface: GenerationSurface) -> GenerationExtra:
+def generation_extra(
+    surface: GenerationSurface, field: Union[str, None] = None
+) -> GenerationExtra:
     """The request's `extra`. generation_source is derived from the surface and
     still sent, since servers and analytics from before surface read it."""
+    source: GenerationSource = "card_generation"
     if surface == "custom_field" or surface == "prompt_test":
-        return {"generation_source": surface, "surface": surface}
-    return {"generation_source": "card_generation", "surface": surface}
+        source = surface
+    extra: GenerationExtra = {"generation_source": source, "surface": surface}
+    if field:
+        extra["field"] = field
+    return extra
 
 
 TTSProviders = Literal["openai", "elevenLabs", "google", "azure", "voicevox"]

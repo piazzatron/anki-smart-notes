@@ -30,6 +30,7 @@ from .api_client import NETWORK_ERRORS, OutOfCreditsError, UserDisplayableError
 from .app_state import app_state, can_generate_in_background
 from .config import config
 from .generation_access import refresh_account_if_trial_ended
+from .generation_events import BackgroundOutcomes, SkipReason
 from .logger import logger
 from .note_proccessor import NoteProcessor
 from .sentry import run_async_in_background_with_sentry
@@ -61,6 +62,7 @@ class ReviewTimeEvaluator:
     def __init__(self, processor: NoteProcessor, generating_notes: set[NoteId]) -> None:
         self.processor = processor
         self.generating_notes = generating_notes
+        self.outcomes = BackgroundOutcomes("review_time")
         self.wave_in_progress = False
         self.pending_tick = False
         self.is_stopped = False
@@ -225,12 +227,14 @@ class ReviewTimeEvaluator:
             return
 
         did_change = False
+        skipped: list[SkipReason] = []
         try:
             did_change = await self.processor.process_note(
                 card.note(),
                 deck_id=card.did,
                 surface="review_time",
                 overwrite_fields=False,
+                skipped=skipped,
             )
         except OutOfCreditsError:
             if self.is_stopped:
@@ -243,6 +247,7 @@ class ReviewTimeEvaluator:
                 )
                 return
 
+            self.outcomes.failed(e)
             if isinstance(e, (UserDisplayableError, *NETWORK_ERRORS)):
                 # Keep this below error level so expected per-card failures do not
                 # become Sentry events through the logging integration.
@@ -255,6 +260,7 @@ class ReviewTimeEvaluator:
                 )
         finally:
             self.generating_notes.discard(card.nid)
+            self.outcomes.skipped(card.nid, skipped)
 
         if self.is_stopped:
             return
@@ -269,6 +275,7 @@ class ReviewTimeEvaluator:
         self.wave_in_progress = False
         if self.is_stopped:
             return
+        self.outcomes.send()
         refresh_account_if_trial_ended(open_screen=False)
         self.process_pending_tick()
 
@@ -276,6 +283,7 @@ class ReviewTimeEvaluator:
         self.wave_in_progress = False
         if self.is_stopped:
             return
+        self.outcomes.send()
         if isinstance(e, OutOfCreditsError):
             app_state.update_account_state()
         self.process_pending_tick()

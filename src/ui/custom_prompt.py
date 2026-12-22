@@ -306,6 +306,7 @@ class CustomTextPrompt(CustomPrompt):
                 web_search=self._chat_options.state.s["chat_web_search"],
                 reasoning_level=self._chat_options.state.s["chat_reasoning_level"],
                 surface="custom_field",
+                field=self._field_upper,
             )
 
         run_async_in_background_with_sentry(generate_text, on_success, on_error)
@@ -368,6 +369,7 @@ class CustomImagePrompt(CustomPrompt):
                 provider=self.image_options.state.s["image_provider"],
                 strip_html=True,
                 surface="custom_field",
+                field=self._field_upper,
             )
 
         run_async_in_background_with_sentry(generate_image, on_success, on_error)
@@ -454,6 +456,7 @@ class CustomTTSPrompt(CustomPrompt):
                 provider=voice.provider,
                 voice=voice.voice_id,
                 surface="custom_field",
+                field=self._field_upper,
             )
 
         def on_success(audio: Optional[bytes]):

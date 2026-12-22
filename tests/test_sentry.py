@@ -20,6 +20,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 # pyright: reportPrivateUsage=false
 
 import json
+import logging
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -64,6 +65,32 @@ def test_captured_exceptions_keep_stack_without_local_credentials(
     assert frames
     assert all(not frame.get("vars") for frame in frames)
     assert jwt not in json.dumps(event)
+
+
+def test_debug_logs_stay_out_of_the_breadcrumbs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Users can turn debug logging on, and its lines hold prompts and answers
+    transport = RecordingSentryTransport()
+    monkeypatch.setattr("sentry_sdk.client.make_transport", lambda _: transport)
+    monkeypatch.setattr(sentry_module, "is_production", lambda: True)
+    monkeypatch.setattr(sentry_module.logger, "level", logging.DEBUG)
+    sentry_module.logger.manager._clear_cache()  # type: ignore[attr-defined]
+    sentry = Sentry("https://public@example.invalid/1", "test", "production")
+
+    with sentry.hub:
+        sentry_module.logger.debug("Response for prompt [my card]")
+        sentry_module.logger.info("Starting a wave")
+        sentry_module.logger.error("smart-notes synthetic failure")
+
+    assert sentry.hub.client is not None
+    sentry.hub.client.close()
+    sentry_module.logger.manager._clear_cache()  # type: ignore[attr-defined]
+
+    assert len(transport.events) == 1
+    event = json.dumps(transport.events[0])
+    assert "Starting a wave" in event
+    assert "my card" not in event
 
 
 @pytest.mark.parametrize(

@@ -39,7 +39,7 @@ async def generate_media(kind: MediaKind, prompt: str) -> str:
         raise ValueError("Nothing to generate from")
     if not is_capacity_remaining():
         raise ValueError("Generation is unavailable for this account")
-    logger.info(f"Tutor generating {kind}: {prompt[:300]}")
+    logger.info(f"Tutor generating {kind} from {len(prompt)} characters")
 
     if kind == "image":
         image = smart_field_service.get_image_defaults()
