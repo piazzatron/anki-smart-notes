@@ -25,7 +25,8 @@ import pytest
 from fixtures import FREE_PLAN_VOICES, sample_voice
 
 import src.services.tutor_media as tutor_media
-from src.models.smart_fields import TTSGenerationSettings
+from src.models.smart_fields import ImageGenerationSettings, TTSGenerationSettings
+from src.web.dto import parse_tutor_generate_media
 
 
 def test_free_plan_tutor_speech_uses_an_allowed_voice(
@@ -55,7 +56,43 @@ def test_free_plan_tutor_speech_uses_an_allowed_voice(
     monkeypatch.setattr(tutor_media.tts_provider, "async_get_tts_response", speak)
     monkeypatch.setattr(tutor_media, "write_media", lambda name, data: name)
 
-    asyncio.run(tutor_media.generate_media("audio", "食べる"))
+    asyncio.run(tutor_media.generate_media({"kind": "audio", "prompt": "食べる"}))
 
     assert speak.call_args.kwargs["model"] == "standard"
     assert speak.call_args.kwargs["voice"] == "ja-JP-Standard-C"
+
+
+@pytest.mark.parametrize(
+    ("asked", "sent"),
+    [
+        ({}, ("flux-3-image-klein", "runware", "cartoon")),
+        ({"imageStyle": "realistic"}, ("flux-3-image-klein", "runware", "realistic")),
+        (
+            {"model": "z-image-turbo", "provider": "replicate"},
+            ("z-image-turbo", "replicate", "cartoon"),
+        ),
+    ],
+)
+def test_tutor_images_use_the_defaults_but_for_what_was_asked(
+    monkeypatch: pytest.MonkeyPatch, asked: dict[str, str], sent: tuple[str, str, str]
+) -> None:
+    monkeypatch.setattr(tutor_media, "is_capacity_remaining", lambda: True)
+    monkeypatch.setattr(
+        tutor_media.smart_field_service,
+        "get_image_defaults",
+        lambda: ImageGenerationSettings(
+            provider="runware",
+            model="flux-3-image-klein",
+            strip_html=True,
+            image_style="cartoon",
+        ),
+    )
+    draw = AsyncMock(return_value={"data": b"webp", "content_type": "image/webp"})
+    monkeypatch.setattr(tutor_media.image_provider, "async_get_image_response", draw)
+    monkeypatch.setattr(tutor_media, "write_media", lambda name, data: name)
+
+    request = parse_tutor_generate_media({"kind": "image", "prompt": "a fox", **asked})
+    asyncio.run(tutor_media.generate_media(request))
+
+    call = draw.call_args.kwargs
+    assert (call["model"], call["provider"], call["style"]) == sent

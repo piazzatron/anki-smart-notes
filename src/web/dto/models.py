@@ -259,6 +259,8 @@ class PromptGeneratePayload(TypedDict):
     targetFieldName: str
     fieldType: str
     generationPrompt: str
+    # An image field's style setting, which decides whether its prompt names a look.
+    imageStyle: NotRequired[ImageStyle]
 
 
 class TextPromptTestPayload(TypedDict):
@@ -293,6 +295,10 @@ class NoteSearchPayload(_NoteSearchOptions):
 
 class NoteTypesDescribePayload(TypedDict, total=False):
     noteTypeIds: list[int]
+
+
+class ImageModelSuggestPayload(TypedDict):
+    prompt: str
 
 
 class FeedbackPayload(TypedDict):
@@ -349,6 +355,7 @@ class PromptGenerateRequest:
     target_field_name: str
     field_type: Literal["chat", "image"]
     generation_prompt: str
+    image_style: ImageStyle | None = None
 
 
 # -- Tutor: the chat transcript journal. `message` is the exact wire-format
@@ -550,6 +557,10 @@ class TutorHistoryPayload(TypedDict, total=False):
 class TutorGenerateMediaPayload(TypedDict):
     kind: Literal["image", "audio"]
     prompt: str
+    # What the user asked for instead of their image defaults, when they did.
+    model: NotRequired[ImageModels]
+    provider: NotRequired[ImageProviders]
+    imageStyle: NotRequired[ImageStyle]
 
 
 class TutorSetDockedPayload(TypedDict):

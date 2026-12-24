@@ -70,6 +70,9 @@ class PlanInfo(TypedDict):
     freePlanReason: Optional[FreePlanReason]
     # The voices the plan allows; None when it allows every voice.
     allowedVoices: Optional[list[VoiceRule]]
+    # What each image model costs next to Auto, on this plan. Servers before it don't
+    # send it, so read it with .get().
+    imageModelCosts: Optional[dict[str, float]]
     daysLeft: int
     # When the current cycle ends (ISO 8601). Servers before it don't send it,
     # so read it with .get().

@@ -1075,6 +1075,18 @@ async def _run_suggest_prompt(payload: dict[str, Any]) -> dict[str, str]:
     return {"suggestion": body["suggestion"]}
 
 
+async def _run_suggest_image_model(payload: dict[str, Any]) -> dict[str, Any]:
+    # Signed out, there's nothing to generate with, so nothing to suggest.
+    if not config.auth_token:
+        return {"reason": None}
+    response = await api.get_api_response(
+        path="prompt/image-model",
+        args={"prompt": dto.parse_image_model_suggest(payload)},
+        timeout_sec=10,
+    )
+    return {"reason": (await response.json())["reason"]}
+
+
 async def _run_send_feedback(payload: dict[str, Any]) -> None:
     message = dto.parse_feedback_message(payload)
     kind = dto.parse_feedback_kind(payload)
@@ -1302,7 +1314,7 @@ def _run_window_opened(payload: dict[str, Any]) -> None:
 
 async def _run_tutor_generate_media(payload: dict[str, Any]) -> dict[str, str]:
     request = dto.parse_tutor_generate_media(payload)
-    return {"file": await generate_media(request["kind"], request["prompt"])}
+    return {"file": await generate_media(request)}
 
 
 def _run_get_whats_new(_: dict[str, Any]) -> dict[str, Any]:
@@ -1351,6 +1363,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "store.set": _run_store_set,
     "prompts.generate": _run_generate_prompt,
     "prompts.suggest": _run_suggest_prompt,
+    "prompts.suggestImageModel": _run_suggest_image_model,
     "prompts.test": _run_test_prompt,
     "images.test": _run_test_image,
     "tts.test": _run_test_tts,
@@ -1429,7 +1442,7 @@ def _prepare_prompt_generate_args(
         raise ValueError(f"Unknown deckId: {request.deck_id}")
 
     note_type_name, fields = note_type
-    return {
+    args: dict[str, Any] = {
         "note_type": note_type_name,
         "deck_name": deck_name,
         "target_field": request.target_field_name,
@@ -1437,6 +1450,9 @@ def _prepare_prompt_generate_args(
         "fields": fields,
         "generation_prompt": request.generation_prompt,
     }
+    if request.image_style is not None:
+        args["image_style"] = request.image_style
+    return args
 
 
 def _prepare_prompt_suggest_args(

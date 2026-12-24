@@ -34,6 +34,8 @@ from .ui_utils import default_form_layout, font_bold, font_small
 
 image_models_display: dict[str, str] = {
     "auto": "Auto",
+    "auto-high": "Auto: High",
+    "auto-max": "Auto: Max",
     "flux-3-image-klein": "FLUX 3 Image Klein",
     "z-image-turbo": "Z-Image Turbo (0.3x Cost)",
     "nano-banana-2-lite": "Nano Banana 2 Lite (4x Cost)",

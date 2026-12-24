@@ -837,6 +837,22 @@ def test_parse_prompt_generate():
     assert parsed.generation_prompt == "Write a concise definition"
 
 
+def test_parse_prompt_generate_takes_an_image_style_when_the_web_build_sends_one():
+    payload = {
+        "noteTypeId": NOTE_TYPE_ID,
+        "deckId": int(DECK_ID),
+        "targetFieldName": "Back",
+        "fieldType": "image",
+        "generationPrompt": "Draw it",
+    }
+
+    assert dto.parse_prompt_generate(payload).image_style is None
+    styled = dto.parse_prompt_generate({**payload, "imageStyle": "cartoon"})
+    assert styled.image_style == "cartoon"
+    with pytest.raises(ValueError):
+        dto.parse_prompt_generate({**payload, "imageStyle": "watercolor"})
+
+
 def test_parse_prompt_generate_rejects_non_chat_image_field_type():
     payload = {
         "noteTypeId": NOTE_TYPE_ID,

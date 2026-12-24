@@ -18,7 +18,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import uuid
-from typing import Literal
+from typing import TYPE_CHECKING
 
 from ..app_state import allowed_voices, is_capacity_remaining
 from ..image_provider import image_provider
@@ -28,13 +28,16 @@ from ..tts_provider import tts_provider
 from ..voice_catalog import get_voice_catalog, plan_voice
 from .smart_field_service import smart_field_service
 
-MediaKind = Literal["image", "audio"]
+if TYPE_CHECKING:
+    from ..web.dto.models import TutorGenerateMediaPayload
 
 
-async def generate_media(kind: MediaKind, prompt: str) -> str:
-    """Generates an image or speech with the user's default image model or voice,
-    saves it to the collection's media folder and returns its file name, ready to
-    go into a field. Runs off the main thread, like other generation."""
+async def generate_media(request: "TutorGenerateMediaPayload") -> str:
+    """Generates an image or speech with the user's default voice, or default image
+    settings but for the ones the request gives, saves it to the collection's media
+    folder and returns its file name, ready to go into a field. Runs off the main
+    thread, like other generation."""
+    kind, prompt = request["kind"], request["prompt"]
     if not prompt.strip():
         raise ValueError("Nothing to generate from")
     if not is_capacity_remaining():
@@ -45,9 +48,9 @@ async def generate_media(kind: MediaKind, prompt: str) -> str:
         image = smart_field_service.get_image_defaults()
         response = await image_provider.async_get_image_response(
             prompt=prompt,
-            model=image.model,
-            provider=image.provider,
-            style=image.image_style,
+            model=request.get("model", image.model),
+            provider=request.get("provider", image.provider),
+            style=request.get("imageStyle", image.image_style),
             note_id=None,
             surface="tutor",
         )

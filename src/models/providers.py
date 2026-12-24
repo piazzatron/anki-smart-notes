@@ -151,7 +151,7 @@ ElevenVoices = Literal["male-1", "male-2", "female-1", "female-2"]
 
 SmartFieldType = Literal["chat", "tts", "image"]
 
-AutoImageModels = Literal["auto"]
+AutoImageModels = Literal["auto", "auto-high", "auto-max"]
 ReplicateImageModels = Literal["z-image-turbo"]
 RunwareImageModels = Literal["flux-3-image-klein"]
 GoogleImageModels = Literal["nano-banana-2-lite", "nano-banana-2.1"]
@@ -169,9 +169,12 @@ ImageModels = Union[
     OpenAIImageModels,
 ]
 
-# Auto is resolved to one underlying image model on the server.
+# Auto is resolved to one underlying image model on the server, by its quality level:
+# Standard, High or Max.
 ImageProviders = Literal["auto", "replicate", "runware", "google", "openai"]
 ImageStyle = Literal["none", "realistic", "cartoon"]
+
+auto_image_models: list[ImageModels] = ["auto", "auto-high", "auto-max"]
 
 openai_image_models: list[ImageModels] = [
     "gpt-image-2.5-flare-low",
@@ -187,7 +190,7 @@ replicate_image_models: list[ImageModels] = ["z-image-turbo"]
 runware_image_models: list[ImageModels] = ["flux-3-image-klein"]
 
 image_provider_model_map: dict[ImageProviders, list[ImageModels]] = {
-    "auto": ["auto"],
+    "auto": auto_image_models,
     "openai": openai_image_models,
     "google": google_image_models,
     "replicate": replicate_image_models,
@@ -196,7 +199,7 @@ image_provider_model_map: dict[ImageProviders, list[ImageModels]] = {
 
 # Ordered from cheapest to most expensive.
 all_image_models: list[ImageModels] = [
-    "auto",
+    *auto_image_models,
     "flux-3-image-klein",
     "z-image-turbo",
     "gpt-image-2.5-flare-low",
@@ -209,6 +212,8 @@ all_image_models: list[ImageModels] = [
 
 image_model_to_provider: dict[ImageModels, ImageProviders] = {
     "auto": "auto",
+    "auto-high": "auto",
+    "auto-max": "auto",
     "flux-3-image-klein": "runware",
     "z-image-turbo": "replicate",
     "nano-banana-2-lite": "google",

@@ -56,6 +56,7 @@ from .models import (
     ExcludedFieldsDto,
     FeedbackPayload,
     ImageGenerationSettingsDto,
+    ImageModelSuggestPayload,
     ImagePromptTestPayload,
     ImageSmartFieldSettingsDto,
     NoteSearchPayload,
@@ -268,12 +269,18 @@ def parse_prompt_generate(payload: dict[str, Any]) -> PromptGenerateRequest:
         target_field_name=raw["targetFieldName"],
         field_type=field_type,
         generation_prompt=raw["generationPrompt"],
+        image_style=_image_style(raw["imageStyle"]) if "imageStyle" in raw else None,
     )
 
 
 def parse_prompt_suggest(payload: dict[str, Any]) -> PromptGenerateRequest:
     """The same target as prompt generation, with no description yet."""
     return parse_prompt_generate({**payload, "generationPrompt": ""})
+
+
+def parse_image_model_suggest(payload: dict[str, Any]) -> str:
+    """The image prompt to check, with its fields filled in."""
+    return cast(ImageModelSuggestPayload, payload)["prompt"]
 
 
 def parse_feedback_message(payload: dict[str, Any]) -> str:
@@ -465,6 +472,8 @@ def parse_tutor_generate_media(
     raw = cast(TutorGenerateMediaPayload, payload)
     if raw["kind"] not in ("image", "audio"):
         raise ValueError(f"Unknown media kind: {raw['kind']}")
+    if "imageStyle" in raw:
+        _image_style(raw["imageStyle"])
     return raw
 
 

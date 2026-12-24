@@ -581,6 +581,37 @@ async def test_prompt_test_command_returns_ephemeral_result(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_image_model_suggestion_relays_the_prompt(monkeypatch):
+    import src.local_server
+
+    monkeypatch.setattr(src.local_server, "config", MagicMock(auth_token="jwt"))
+    response = MagicMock()
+    response.json = AsyncMock(return_value={"reason": "diagram"})
+    get_api_response = AsyncMock(return_value=response)
+    monkeypatch.setattr(
+        src.local_server, "api", MagicMock(get_api_response=get_api_response)
+    )
+
+    server = _make_server()
+    async with TestClient(TestServer(_make_app(server))) as client:
+        resp = await client.post(
+            "/api/command",
+            json=_command_request(
+                "prompts.suggestImageModel", {"prompt": "A labelled heart"}
+            ),
+            headers={"X-Session-Token": server.session_token},
+        )
+        body = await resp.json()
+
+    assert body == {"ok": True, "result": {"reason": "diagram"}}
+    get_api_response.assert_awaited_once_with(
+        path="prompt/image-model",
+        args={"prompt": "A labelled heart"},
+        timeout_sec=10,
+    )
+
+
+@pytest.mark.asyncio
 async def test_prompt_generate_command_prepares_names_and_returns_prompt(monkeypatch):
     import src.local_server
     from src.web.dto import PromptGenerateRequest
