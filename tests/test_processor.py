@@ -47,7 +47,7 @@ from fixtures import (
 import src.note_proccessor
 import src.ui.ui_utils
 import src.utils.notes_utils
-from src.api_client import OutOfCreditsError, UserDisplayableError
+from src.api_client import OutOfCreditsError, ServerError, UserDisplayableError
 from src.note_proccessor import BatchResult
 from src.web_catalog import load_web_catalog
 
@@ -1180,6 +1180,48 @@ async def test_one_failing_field_still_lets_the_others_in_its_batch_land(
     # f2 ran beside f3 and is kept, not dropped with the batch.
     assert n["f2"] == p("1 two")
     assert n["f3"] == ""
+
+
+@pytest.mark.asyncio
+async def test_editor_stops_reading_generating_before_the_error_popup(monkeypatch):
+    n = MockNote({"f1": "1", "f2": ""}, note_type=NOTE_TYPE_NAME)
+    processor = setup_data(  # type: ignore
+        monkeypatch=monkeypatch,
+        note=n,
+        prompts_map={"f2": "{{f1}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+
+    async def fail(prompt: str, **kwargs: object) -> str:
+        raise ServerError(status=500, path="/api/chat")
+
+    monkeypatch.setattr(
+        processor.field_resolver.chat_provider, "async_get_chat_response", fail
+    )
+    monkeypatch.setattr(processor, "_assert_valid_app_mode", lambda: True)
+    monkeypatch.setattr(src.note_proccessor, "bump_usage_counter", lambda: None)
+    run_background_ops_as_tasks(monkeypatch, src.note_proccessor)
+
+    busy = True
+    busy_at_popup = []
+
+    def stop_reading_generating(_: Exception) -> None:
+        nonlocal busy
+        busy = False
+
+    monkeypatch.setattr(
+        src.note_proccessor,
+        "show_message_box",
+        lambda _: busy_at_popup.append(busy),
+    )
+
+    processor.process_card(
+        MockCard(note=n), show_progress=False, on_failure=stop_reading_generating
+    )
+    await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
+
+    assert busy_at_popup == [False]
 
 
 @pytest.mark.asyncio

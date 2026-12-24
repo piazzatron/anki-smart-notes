@@ -453,9 +453,10 @@ class NoteProcessor:
             reason = failure_reason(e)
             if reason:
                 track_failed(reason, surface)
-            self._handle_single_card_failure(e)
+            # Before the popup, which waits for OK, so the editor doesn't read Generating.
             if on_failure:
                 on_failure(e)
+            self._handle_single_card_failure(e)
 
         # NOTE: for some reason i can't run bump_usage_counter in this hook without causing a
         # an PyQT crash, so I'm running it in the on_success callback instead
