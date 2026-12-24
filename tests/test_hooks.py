@@ -437,3 +437,23 @@ def test_batch_summary_reports_each_outcome(
     )
 
     assert hooks.batch_summary(result) == expected
+
+
+def test_profile_cleanup_drops_a_batch_waiting_on_its_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A held batch belongs to the closing profile's collection and Browser, so
+    an answer that arrives afterwards runs nothing."""
+    import src.batch_check as batch_check
+
+    ran = MagicMock()
+    monkeypatch.setattr(hooks, "app_windows", MagicMock())
+    monkeypatch.setattr(hooks, "stop_local_server", MagicMock())
+    monkeypatch.setattr(hooks, "_review_time_evaluator", None)
+    waiting = batch_check._Waiting("check", ran, shown=True)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(batch_check, "_waiting", waiting)
+
+    hooks.cleanup()
+    batch_check.answer_batch_check("check", True)
+
+    ran.assert_not_called()

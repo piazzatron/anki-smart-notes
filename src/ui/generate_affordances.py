@@ -20,7 +20,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 import json
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional, Union
 
@@ -28,8 +28,9 @@ import aqt.addcards
 import aqt.editcurrent
 from anki.cards import Card
 from anki.collection import OpChanges
+from anki.decks import DeckId
 from anki.models import NotetypeId
-from anki.notes import Note
+from anki.notes import Note, NoteId
 from anki.utils import ids2str
 from aqt import editor, mw
 from aqt.addcards import AddCards
@@ -200,6 +201,16 @@ class SelectionActions:
     regenerate_count: int = 0
 
 
+def regenerable_smart_fields(
+    values: dict[str, str], smart_fields: Sequence[SmartField]
+) -> set[str]:
+    """The lowercase names of a note's Smart Fields that regenerating would run:
+    each one on the note whose inputs aren't all empty. `values` maps lowercase
+    field names to values."""
+    targets = {f.target_field_name.lower() for f in smart_fields} & set(values)
+    return {name for name in targets if not missing_inputs(values, smart_fields, name)}
+
+
 def note_actions(
     values: dict[str, str], smart_fields: Sequence[SmartField]
 ) -> SelectionActions:
@@ -208,10 +219,7 @@ def note_actions(
     enabled = [f for f in smart_fields if f.enabled]
     targets = {f.target_field_name.lower() for f in enabled} & set(values)
     fillable = fillable_smart_fields(values, enabled, include_manual=False)
-    # Regenerating skips the fields whose inputs are empty.
-    regenerable = [
-        name for name in targets if not missing_inputs(values, enabled, name)
-    ]
+    regenerable = regenerable_smart_fields(values, enabled)
     return SelectionActions(
         note_count=1,
         has_smart_fields=bool(targets),
@@ -223,21 +231,19 @@ def note_actions(
     )
 
 
-def selection_actions(card_ids: Sequence[int]) -> SelectionActions:
-    """Sizes up selected cards for the banner. Each note resolves its Smart Fields
-    by the same card as batch generation (`note_decks`)."""
-    decks = note_decks(card_ids)
+def selected_notes(
+    decks: dict[NoteId, DeckId],
+) -> Iterator[tuple[dict[str, str], list[SmartField]]]:
+    """Each note's fields (lowercase name to value) with its enabled Smart Fields,
+    resolved by the deck `note_decks` gives it, for the notes that have any.
+    Reads the notes' raw fields in chunks rather than loading each Note: a
+    selection can be the whole collection."""
     if not mw or not mw.col or not mw.col.db:
-        return SelectionActions(len(decks), False, False, False, False)
+        return
     db = mw.col.db
 
     enabled_by_type_and_deck: dict[tuple[int, int], list[SmartField]] = {}
     field_names_by_type: dict[int, list[str]] = {}
-    has_smart_fields = has_empty = can_generate = can_regenerate = False
-
-    # Read the notes' raw fields in chunks rather than loading each Note: a
-    # selection can be the whole collection, and this runs on every selection
-    # change. Stop once both buttons apply.
     note_ids = list(decks)
     for start in range(0, len(note_ids), _NOTES_PER_QUERY):
         chunk = note_ids[start : start + _NOTES_PER_QUERY]
@@ -263,16 +269,25 @@ def selection_actions(card_ids: Sequence[int]) -> SelectionActions:
                     if note_type
                     else []
                 )
-            note = note_actions(
-                dict(zip(field_names_by_type[note_type_id], fields.split("\x1f"))),
-                smart_fields,
-            )
-            has_smart_fields = has_smart_fields or note.has_smart_fields
-            has_empty = has_empty or note.has_empty
-            can_generate = can_generate or note.can_generate
-            can_regenerate = can_regenerate or note.can_regenerate
-            if can_generate and can_regenerate:
-                return SelectionActions(len(decks), True, True, True, True)
+            values = dict(zip(field_names_by_type[note_type_id], fields.split("\x1f")))
+            yield values, smart_fields
+
+
+def selection_actions(card_ids: Sequence[int]) -> SelectionActions:
+    """Sizes up selected cards for the banner. Each note resolves its Smart Fields
+    by the same card as batch generation (`note_decks`)."""
+    decks = note_decks(card_ids)
+    has_smart_fields = has_empty = can_generate = can_regenerate = False
+
+    # This runs on every selection change, so it stops once both buttons apply.
+    for values, smart_fields in selected_notes(decks):
+        note = note_actions(values, smart_fields)
+        has_smart_fields = has_smart_fields or note.has_smart_fields
+        has_empty = has_empty or note.has_empty
+        can_generate = can_generate or note.can_generate
+        can_regenerate = can_regenerate or note.can_regenerate
+        if can_generate and can_regenerate:
+            return SelectionActions(len(decks), True, True, True, True)
 
     return SelectionActions(
         len(decks), has_smart_fields, has_empty, can_generate, can_regenerate

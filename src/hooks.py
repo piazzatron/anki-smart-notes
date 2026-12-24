@@ -35,12 +35,13 @@ from anki.notes import Note, NoteId
 from anki.utils import is_mac
 from aqt import QAction, QMenu, browser, editor, gui_hooks, mw
 from aqt.browser.sidebar.item import SidebarItemType
-from aqt.qt import QKeySequence, QMenuBar, QShortcut
+from aqt.qt import QKeySequence, QMenuBar, QShortcut, sip
 from yoyo.exceptions import LockTimeout
 
 from . import addon_files
 from .add_time_evaluator import AddTimeEvaluator
 from .app_state import app_state
+from .batch_check import forget_waiting_batch
 from .config import config, get_install_id
 from .constants import ALREADY_RUNNING_MESSAGE
 from .database.migrations import run_migrations
@@ -328,8 +329,12 @@ def _make_on_batch_success(
     browser: browser.Browser,  # type: ignore
 ) -> Callable[[BatchResult], None]:
     def wrapped_on_batch_success(result: BatchResult):
-        browser.on_all_or_selected_rows_changed()
-        show_message_box(batch_summary(result))
+        # A batch held by its check can finish after its Browser has closed.
+        if not sip.isdeleted(browser):
+            browser.on_all_or_selected_rows_changed()
+        # Running out opens Smart Notes instead (`refresh_account_after_generation_rejected`).
+        if not result.out_of_credits:
+            show_message_box(batch_summary(result))
 
     return wrapped_on_batch_success
 
@@ -688,6 +693,7 @@ def cleanup() -> None:
     # was still open now.
     config.tutor_was_open = app_windows.is_open("tutor")
     app_windows.close_all_windows()
+    forget_waiting_batch()
     stop_local_server()
 
     global _review_time_evaluator, _add_time_evaluator

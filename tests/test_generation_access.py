@@ -42,7 +42,7 @@ def test_generation_rejection_rechecks_availability_after_refresh(
 
     on_updated = account_state.update_account_state.call_args.kwargs["on_updated"]
     on_updated(account_state.state)
-    ensure_available.assert_called_once_with()
+    ensure_available.assert_called_once_with(batch=None)
 
 
 def _watch(

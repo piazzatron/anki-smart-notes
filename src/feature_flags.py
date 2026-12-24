@@ -29,6 +29,7 @@ from .sentry import run_async_in_background_with_sentry
 
 class FeatureFlagsPayload(TypedDict, total=False):
     review_free_month: bool
+    batch_check: bool
 
 
 class FeatureFlags:
@@ -36,6 +37,8 @@ class FeatureFlags:
     directly; defaults apply until the first successful fetch completes."""
 
     review_free_month: bool = False
+    # Ask the server before a Browser batch runs (`batch_check.py`)
+    batch_check: bool = False
 
 
 flags = FeatureFlags()
@@ -60,8 +63,10 @@ def refresh_feature_flags() -> None:
 
     def on_success(payload: FeatureFlagsPayload) -> None:
         flags.review_free_month = bool(payload.get("review_free_month", False))
+        flags.batch_check = bool(payload.get("batch_check", False))
         logger.info(
-            f"Feature flags updated: review_free_month={flags.review_free_month}"
+            f"Feature flags updated: review_free_month={flags.review_free_month}, "
+            f"batch_check={flags.batch_check}"
         )
         event_bus.publish(StateInvalidated())
 

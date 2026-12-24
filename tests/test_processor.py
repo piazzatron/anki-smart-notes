@@ -1815,3 +1815,202 @@ async def test_image_request_sends_the_fields_resolved_settings(
     assert note["Picture"]
     args = get_api_response.await_args.kwargs["args"]
     assert (args["provider"], args["model"], args["style"]) == sent
+
+
+def _batch_harness(monkeypatch, process_notes_batch):
+    """A processor whose Browser batches run `process_notes_batch` on note 1,
+    with the batch check's server request and window as mocks."""
+    import src.batch_check
+    import src.generation_access
+    from src.note_proccessor import NoteProcessor
+
+    n = MockNote({"f1": "1", "f2": ""}, note_type=NOTE_TYPE_NAME)
+    processor = NoteProcessor(field_resolver=None, config=MockConfig())  # type: ignore
+
+    class MockMw:
+        col = SimpleNamespace(db=FakeAnkiDb(cards=[(1, 1, 1)]), get_note=lambda _: n)
+        progress = MockProgress()
+
+    for module in (src.note_proccessor, src.utils.notes_utils):
+        monkeypatch.setattr(module, "mw", MockMw())
+    monkeypatch.setattr(processor, "_assert_valid_app_mode", lambda: True)
+    monkeypatch.setattr(processor, "_process_notes_batch", process_notes_batch)
+    monkeypatch.setattr(src.note_proccessor, "bump_usage_counter", lambda: None)
+    monkeypatch.setattr(src.note_proccessor, "is_capacity_remaining", lambda: True)
+    monkeypatch.setattr(src.note_proccessor, "run_on_main", lambda work: work())
+    monkeypatch.setattr(
+        src.note_proccessor, "refresh_account_if_trial_ended", lambda **_: None
+    )
+    monkeypatch.setattr(src.generation_access, "is_free_plan", lambda: False)
+    run_background_ops_as_tasks(monkeypatch, src.note_proccessor)
+    run_background_ops_as_tasks(monkeypatch, src.batch_check)
+    request = AsyncMock()
+    window = MagicMock()
+    monkeypatch.setattr(src.batch_check.api, "get_api_response", request)
+    monkeypatch.setattr(src.batch_check, "open_window", window)
+    # Holds the timers a held batch starts, for the test to fire.
+    monkeypatch.setattr(src.batch_check, "QTimer", MagicMock())
+    return n, processor, request, window
+
+
+def _fire_timers():
+    import src.batch_check
+
+    for call in src.batch_check.QTimer.singleShot.call_args_list:
+        call.args[1]()
+
+
+async def _run(processor):
+    results = []
+    processor.process_cards_with_progress([1], on_success=results.append)
+    for _ in range(3):
+        await asyncio.sleep(0)
+    return results
+
+
+def _response(answer):
+    response = MagicMock()
+    response.json = AsyncMock(return_value=answer)
+    return response
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "flag, server",
+    [
+        # Off: no request, the batch runs as it always did.
+        (False, None),
+        # On, but the server has nothing to say or can't say it.
+        (True, _response({})),
+        (True, _response(None)),
+        (True, _response({"surface": 3})),
+        (True, aiohttp.ClientConnectionError()),
+        (True, asyncio.TimeoutError()),
+        (True, src.note_proccessor.ServerError(status=404, path="batch/check")),
+    ],
+)
+async def test_batch_runs_unless_the_check_names_a_surface(monkeypatch, flag, server):
+    import src.batch_check
+
+    batches = []
+
+    async def process_notes_batch(*args, **kwargs):
+        batches.append(args)
+        return [], [], [], False
+
+    _, processor, request, window = _batch_harness(monkeypatch, process_notes_batch)
+    monkeypatch.setattr(src.batch_check.flags, "batch_check", flag)
+    if isinstance(server, Exception):
+        request.side_effect = server
+    else:
+        request.return_value = server
+
+    results = await _run(processor)
+
+    assert request.called == flag
+    window.assert_not_called()
+    assert len(batches) == 1
+    assert [r.out_of_credits for r in results] == [False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run", [True, False])
+async def test_a_batch_the_check_holds_waits_for_the_web_apps_answer(monkeypatch, run):
+    import src.batch_check
+
+    batches = []
+
+    async def process_notes_batch(*args, **kwargs):
+        batches.append(args)
+        return [], [], [], False
+
+    _, processor, request, window = _batch_harness(monkeypatch, process_notes_batch)
+    monkeypatch.setattr(src.batch_check.flags, "batch_check", True)
+    request.return_value = _response(
+        {"surface": "batchWontFit", "params": {"needs": 25000}}
+    )
+
+    await _run(processor)
+
+    assert batches == []
+    surface, params = window.call_args.args
+    assert surface == "batchWontFit"
+    assert params["needs"] == 25000
+
+    # An answer for another check (a window from an earlier batch) is ignored.
+    src.batch_check.answer_batch_check("stale", True)
+    assert batches == []
+
+    # Shown, the batch waits past the surface's deadline for the user.
+    src.batch_check.batch_check_shown(params["checkId"])
+    _fire_timers()
+    assert batches == []
+
+    src.batch_check.answer_batch_check(params["checkId"], run)
+    src.batch_check.answer_batch_check(params["checkId"], True)
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert len(batches) == (1 if run else 0)
+
+
+@pytest.mark.asyncio
+async def test_a_batch_out_of_credits_hands_its_progress_to_smart_notes(monkeypatch):
+    import src.generation_access
+
+    async def process_notes_batch(*args, **kwargs):
+        return [n], [], [], True
+
+    n, processor, _, _ = _batch_harness(monkeypatch, process_notes_batch)
+    account = MagicMock()
+    account.update_account_state.side_effect = lambda on_updated: on_updated(None)
+    smart_notes = MagicMock()
+    monkeypatch.setattr(src.generation_access, "app_state", account)
+    monkeypatch.setattr(
+        src.generation_access, "is_capacity_remaining_or_legacy", lambda: False
+    )
+    monkeypatch.setattr(src.generation_access, "open_window", smart_notes)
+
+    results = await _run(processor)
+
+    assert results == [
+        BatchResult(
+            updated=[n],
+            failed=[],
+            skipped=[],
+            total=1,
+            cancelled=False,
+            out_of_credits=True,
+        )
+    ]
+    smart_notes.assert_called_once_with(
+        "batchStopped", {"filled": 1, "failed": 0, "skipped": 0, "total": 1}
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_held_batch_runs_when_its_surface_never_shows(monkeypatch):
+    """A web build without the surface, or a window that fails to load, never
+    reports showing: the batch runs once the deadline passes, and only once."""
+    import src.batch_check
+
+    batches = []
+
+    async def process_notes_batch(*args, **kwargs):
+        batches.append(args)
+        return [], [], [], False
+
+    _, processor, request, window = _batch_harness(monkeypatch, process_notes_batch)
+    monkeypatch.setattr(src.batch_check.flags, "batch_check", True)
+    request.return_value = _response({"surface": "batchWontFit"})
+
+    await _run(processor)
+    assert batches == []
+
+    _fire_timers()
+    check_id = window.call_args.args[1]["checkId"]
+    src.batch_check.answer_batch_check(check_id, True)
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+    assert len(batches) == 1

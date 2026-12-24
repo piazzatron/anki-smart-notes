@@ -44,9 +44,13 @@ def needs_free_plan_opt_in() -> bool:
     return is_free_plan() and not config.did_see_free_plan_welcome
 
 
-def ensure_generation_available(surface: Optional[GenerationSurface] = None) -> bool:
+def ensure_generation_available(
+    surface: Optional[GenerationSurface] = None,
+    batch: Optional[dict[str, int]] = None,
+) -> bool:
     """Open the account UI and reject a user-triggered generation when blocked.
-    With the surface the user generated from, a rejection sends generation_skipped."""
+    With the surface the user generated from, a rejection sends generation_skipped.
+    `batch` is how far a Browser batch got before it was blocked."""
     reason: SkipReason
     if needs_free_plan_opt_in():
         open_window()
@@ -54,7 +58,7 @@ def ensure_generation_available(surface: Optional[GenerationSurface] = None) -> 
     elif is_capacity_remaining_or_legacy():
         return True
     else:
-        open_generation_blocked_ui()
+        open_generation_blocked_ui(batch)
         reason = "trial_ended" if app_state.is_free_trial() else "locked_app"
 
     if surface:
@@ -82,8 +86,13 @@ def open_daily_limit_upgrade_ui() -> None:
     open_window("upgrade", {"feature": "dailyLimit"})
 
 
-def open_generation_blocked_ui() -> None:
-    open_window()
+def open_generation_blocked_ui(batch: Optional[dict[str, int]] = None) -> None:
+    if batch is None:
+        open_window()
+    else:
+        # Shown in the main window, which a web build that doesn't know the
+        # surface opens as it would for none.
+        open_window("batchStopped", batch)
 
 
 def refresh_account_if_trial_ended(
@@ -114,13 +123,15 @@ def refresh_account_quietly() -> None:
     app_state.update_account_state()
 
 
-def refresh_account_after_generation_rejected() -> None:
+def refresh_account_after_generation_rejected(
+    batch: Optional[dict[str, int]] = None,
+) -> None:
     """Refresh stale account data before deciding whether to open the account UI."""
-    app_state.update_account_state(on_updated=_open_window_if_still_blocked)
 
+    def on_updated(_: AppState) -> None:
+        ensure_generation_available(batch=batch)
 
-def _open_window_if_still_blocked(_: AppState) -> None:
-    ensure_generation_available()
+    app_state.update_account_state(on_updated=on_updated)
 
 
 # Whether the trial-ended screen has opened by itself this Anki session.

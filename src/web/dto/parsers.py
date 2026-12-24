@@ -51,6 +51,8 @@ from ...services.tutor_prompt_service import TutorPrompt
 from ...services.tutor_settings_service import TutorSettingsChanges
 from .models import (
     AuthExchangeCodePayload,
+    BatchAnswerPayload,
+    BatchShownPayload,
     BrowserFieldTarget,
     ChatGenerationSettingsDto,
     ChatSmartFieldSettingsDto,
@@ -475,6 +477,14 @@ def parse_tutor_add_note(payload: dict[str, Any]) -> TutorAddNoteRequest:
 
 def parse_tutor_append(payload: dict[str, Any]) -> TutorAppendPayload:
     return cast(TutorAppendPayload, payload)
+
+
+def parse_batch_shown(payload: dict[str, Any]) -> str:
+    return cast(BatchShownPayload, payload)["checkId"]
+
+
+def parse_batch_answer(payload: dict[str, Any]) -> BatchAnswerPayload:
+    return cast(BatchAnswerPayload, payload)
 
 
 def parse_tutor_set_docked(payload: dict[str, Any]) -> bool:

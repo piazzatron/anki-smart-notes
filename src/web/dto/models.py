@@ -576,6 +576,19 @@ class TutorSetDockedPayload(TypedDict):
     docked: bool
 
 
+class BatchShownPayload(TypedDict):
+    """The surface holding a Browser batch is showing."""
+
+    checkId: str
+
+
+class BatchAnswerPayload(TypedDict):
+    """The web app's go or stop for a Browser batch waiting on its check."""
+
+    checkId: str
+    run: bool
+
+
 class TutorSetInToolbarPayload(TypedDict):
     inToolbar: bool
 

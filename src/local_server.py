@@ -1366,6 +1366,20 @@ def _run_ui_close(payload: dict[str, Any]) -> None:
     app_windows.close_window(payload["window"])
 
 
+def _run_batch_shown(payload: dict[str, Any]) -> None:
+    # batch_check opens windows through web_app, which imports this module.
+    from .batch_check import batch_check_shown
+
+    batch_check_shown(dto.parse_batch_shown(payload))
+
+
+def _run_batch_answer(payload: dict[str, Any]) -> None:
+    from .batch_check import answer_batch_check
+
+    answer = dto.parse_batch_answer(payload)
+    answer_batch_check(answer["checkId"], answer["run"])
+
+
 # Command names are namespaced like event names (state, anki.*): the protocol
 # is typed messages in both directions over one channel each way.
 COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -1400,6 +1414,8 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "reviewClaim.send": _run_send_review_claim,
     "ui.open": _run_ui_open,
     "ui.close": _run_ui_close,
+    "batch.shown": _run_batch_shown,
+    "batch.answer": _run_batch_answer,
     "ui.openBrowser": _run_open_browser,
     "ui.windowOpened": _run_window_opened,
     "web.update": _run_update_web,

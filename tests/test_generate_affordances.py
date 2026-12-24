@@ -594,3 +594,43 @@ def test_browser_banner_skips_a_browser_closed_before_an_operation_finished() ->
     sip.delete(browser)
 
     refresh_banner(cast(Any, browser))
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_batch_check_counts_what_a_batch_would_generate(
+    monkeypatch: pytest.MonkeyPatch, overwrite: bool
+) -> None:
+    from src.batch_check import batch_groups
+
+    add_smart_field("Back")
+    # Reads a Smart Field: its text is known only when the batch doesn't fill it.
+    add_voice_field("Audio", "Back")
+    install_collection(
+        monkeypatch,
+        cards=[],
+        notes=[
+            (10, NOTE_TYPE_ID, "<b>dog</b>\x1f\x1f"),
+            (20, NOTE_TYPE_ID, "cat\x1fa pet\x1f"),
+            # Nothing to read, so nothing generates.
+            (30, NOTE_TYPE_ID, "\x1f\x1f"),
+        ],
+    )
+
+    groups = batch_groups({10: 1, 20: 1, 30: 1}, overwrite)  # type: ignore
+
+    text = {
+        "type": "chat",
+        "provider": "auto",
+        "model": "auto",
+        "reasoningLevel": "off",
+        "webSearch": False,
+    }
+    voice = {"type": "tts", "provider": "openai", "model": "tts-1", "voice": "alloy"}
+    assert sorted(groups, key=lambda group: group["type"]) == (
+        [{**text, "count": 2}, {**voice, "count": 2, "generatedSources": 2}]
+        if overwrite
+        else [
+            {**text, "count": 1},
+            {**voice, "count": 2, "generatedSources": 1, "chars": 5},
+        ]
+    )

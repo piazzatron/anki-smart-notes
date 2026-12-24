@@ -42,6 +42,7 @@ from .api_client import (
     UserDisplayableError,
 )
 from .app_state import has_legacy_openai_access, is_capacity_remaining
+from .batch_check import check_batch
 from .config import Config, bump_usage_counter
 from .constants import STANDARD_BATCH_LIMIT
 from .dag import generate_fields_dag
@@ -98,13 +99,15 @@ OPEN_AI_MODEL_REQ_PER_MIN = 500
 
 @dataclass
 class BatchResult:
-    """How a Browser batch ended: its notes by outcome, and whether it was cancelled."""
+    """How a Browser batch ended: its notes by outcome, and whether it was
+    cancelled or stopped by running out of credits."""
 
     updated: list[Note]
     failed: list[Note]
     skipped: list[Note]
     total: int
     cancelled: bool
+    out_of_credits: bool = False
 
 
 def _save_generated_field(note: Note, field: str) -> None:
@@ -156,11 +159,30 @@ class NoteProcessor:
 
         bump_usage_counter()
         did_map = note_decks(card_ids)
-        note_ids = list(did_map)
 
         if not self._assert_valid_app_mode():
             return
 
+        check_batch(
+            did_map,
+            overwrite_fields,
+            lambda: self._run_batch(did_map, on_success, overwrite_fields),
+        )
+
+    def _run_batch(
+        self,
+        did_map: dict[NoteId, DeckId],
+        on_success: Optional[Callable[[BatchResult], None]],
+        overwrite_fields: bool,
+    ) -> None:
+        # The batch check can hold a batch while another one starts.
+        if not mw or not mw.col or self.batch_in_progress:
+            logger.info(
+                "A held batch didn't run: no collection, or another batch is running"
+            )
+            return
+
+        note_ids = list(did_map)
         logger.debug("Processing notes...")
 
         self.batch_in_progress = True
@@ -174,14 +196,13 @@ class NoteProcessor:
             track_reason_counts("skipped", skip_reasons, "browser_batch")
             track_reason_counts("failed", fail_reasons, "browser_batch")
 
-        def wrapped_on_success(res: tuple[list[Note], list[Note], list[Note]]) -> None:
-            updated, failed, skipped = res
+        def wrapped_on_success(
+            res: tuple[list[Note], list[Note], list[Note], bool],
+        ) -> None:
+            updated, failed, skipped, out_of_credits = res
             self.batch_in_progress = False
             track_outcomes()
             if not mw or not mw.col:
-                return
-            refresh_account_if_trial_ended(open_screen=True)
-            if not on_success:
                 return
             result = BatchResult(
                 updated=updated,
@@ -189,7 +210,27 @@ class NoteProcessor:
                 skipped=skipped,
                 total=len(note_ids),
                 cancelled=cancel.is_set(),
+                out_of_credits=out_of_credits,
             )
+            if out_of_credits:
+                logger.info(
+                    f"Batch stopped out of credits: {len(updated)} filled, "
+                    f"{len(failed)} failed of {len(note_ids)} notes"
+                )
+                # The web app gets how far the batch got, for a later build to
+                # show; today's opens Smart Notes as it did before.
+                refresh_account_after_generation_rejected(
+                    batch={
+                        "filled": len(updated),
+                        "failed": len(failed),
+                        "skipped": len(skipped),
+                        "total": len(note_ids),
+                    }
+                )
+            else:
+                refresh_account_if_trial_ended(open_screen=True)
+            if not on_success:
+                return
             # A batch that ends within half a second of its progress dialog showing
             # has Anki close that dialog a moment later, and a modal result box
             # opened first holds it on screen until dismissed. single_shot waits
@@ -201,10 +242,7 @@ class NoteProcessor:
         def on_failure(e: Exception) -> None:
             self.batch_in_progress = False
             track_outcomes()
-            if isinstance(e, OutOfCreditsError):
-                refresh_account_after_generation_rejected()
-            else:
-                show_message_box(f"Error: {e}")
+            show_message_box(f"Error: {e}")
 
         # TODO: this logic should be re-addressed when I revisit batch limits (ANK-28)
         if is_capacity_remaining():
@@ -226,7 +264,7 @@ class NoteProcessor:
                 return
 
             if finished:
-                logger.info("Finished processing all notes")
+                logger.info("Batch finished")
                 mw.progress.finish()
             elif not cancel.is_set():
                 mw.progress.update(
@@ -247,7 +285,7 @@ class NoteProcessor:
             while len(to_process_ids) > 0:
                 if self._check_cancel(cancel):
                     logger.debug("Batch cancelled by user")
-                    return total_updated, total_failed, total_skipped
+                    return total_updated, total_failed, total_skipped, False
 
                 logger.debug("Processing batch...")
                 batch = to_process_ids[:limit]
@@ -287,10 +325,7 @@ class NoteProcessor:
                 if is_finished:
                     break
 
-            if hit_out_of_credits:
-                raise OutOfCreditsError()
-
-            return total_updated, total_failed, total_skipped
+            return total_updated, total_failed, total_skipped, hit_out_of_credits
 
         run_async_in_background_with_sentry(op, wrapped_on_success, on_failure)
 
