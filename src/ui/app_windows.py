@@ -101,7 +101,10 @@ def close_window(name: str) -> None:
     logger.info(f"Closing the Smart Notes {name} window")
     # Forgotten first, so it reads as closed before Qt has finished closing it.
     _forget(name, window)
-    window.close()
+    if isinstance(window, TutorWindow):
+        window.close()
+    else:
+        window.close_without_asking()
 
 
 def close_all_windows() -> None:

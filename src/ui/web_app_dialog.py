@@ -48,12 +48,19 @@ CANVAS_COLOR = "#100f12"
 # not our code, so it isn't reported.
 ANKI_BRIDGE_ERROR = "Uncaught ReferenceError: qt is not defined"
 
+# Whether the page lets its window close. One with unsaved work prevents the event's
+# default, asks the user itself, and closes the window with `ui.close`.
+ASK_TO_CLOSE_JS = (
+    'window.dispatchEvent(new Event("smartNotesClose", { cancelable: true }))'
+)
+
 
 class WebAppDialog(QDialog):
     """Chrome around the Smart Notes web app — just a webview pointed at the
     local server. All state and logic live behind the URL it loads (see
     specs/web-ui-architecture.md in the top-level repo). `hints` are the web
-    build's for this window: `width`, `height` and `title`."""
+    build's for this window: `width`, `height`, `title`, and `asksBeforeClose`
+    for a page that can hold its closing to ask about unsaved work."""
 
     def __init__(
         self,
@@ -62,6 +69,7 @@ class WebAppDialog(QDialog):
         hints: dict[str, Any],
     ) -> None:
         super().__init__(parent)
+        self.asks_before_close = bool(hints.get("asksBeforeClose"))
         # A closed dialog is otherwise only hidden, and its page keeps its event
         # stream open. Chromium allows 6 connections to the local server, so a
         # few reopens leave none for commands or a new window's page.
@@ -90,6 +98,24 @@ class WebAppDialog(QDialog):
         self._web_view = SmartNotesWebView(app_url, self)
         self._web_view.setUrl(app_url)
         layout.addWidget(self._web_view)
+
+    def reject(self) -> None:
+        # Escape and the window's close button both come through here.
+        page = self._web_view.page()
+        if not self.asks_before_close or page is None:
+            super().reject()
+            return
+
+        def on_answer(may_close: object) -> None:
+            # A page that hasn't loaded, or has gone, answers with nothing.
+            if may_close is not False:
+                self.close_without_asking()
+
+        page.runJavaScript(ASK_TO_CLOSE_JS, on_answer)
+
+    def close_without_asking(self) -> None:
+        self.asks_before_close = False
+        self.close()
 
 
 class _SmartNotesWebPage(QWebEnginePage):

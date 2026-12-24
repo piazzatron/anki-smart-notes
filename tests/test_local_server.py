@@ -667,6 +667,39 @@ async def test_prompt_generate_command_prepares_names_and_returns_prompt(monkeyp
         )
 
 
+def test_prompt_generate_takes_a_deck_the_deck_list_leaves_out(monkeypatch):
+    # The list has only decks without subdecks, but a card can be in any deck.
+    import src.local_server
+    from src.web.dto import PromptGenerateRequest
+
+    decks = {7: "Spanish"}
+    monkeypatch.setattr(src.local_server, "mw", MagicMock())
+    src.local_server.mw.col.decks.name_if_exists = decks.get
+    monkeypatch.setattr(
+        src.local_server, "deck_id_to_name_map", lambda: {8: "Spanish::Verbs"}
+    )
+    monkeypatch.setattr(
+        src.local_server,
+        "get_note_types_with_fields",
+        lambda: [(123, "Basic", ["Front", "Back"])],
+    )
+
+    def prepare(deck_id: int) -> dict[str, Any]:
+        return src.local_server._prepare_prompt_generate_args(
+            PromptGenerateRequest(
+                note_type_id=123,
+                deck_id=deck_id,  # type: ignore[arg-type]
+                target_field_name="Back",
+                field_type="chat",
+                generation_prompt="Define it",
+            )
+        )
+
+    assert prepare(7)["deck_name"] == "Spanish"
+    with pytest.raises(ValueError):
+        prepare(9)
+
+
 @pytest.mark.parametrize("upstream_status", [400, 403, 413, 429, 500, 503])
 @pytest.mark.asyncio
 async def test_prompt_generate_preserves_api_errors_and_reports_only_server_failures(

@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import base64
 from typing import Optional
 
 from anki.notes import Note
@@ -31,6 +32,10 @@ def ext_from_content_type(content_type: str) -> str:
         "image/png": "png",
         "image/jpeg": "jpg",
     }.get(content_type, "webp")
+
+
+def data_url(data: bytes, content_type: str) -> str:
+    return f"data:{content_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 def get_media_path(note: Note, field: str, format: str) -> str:

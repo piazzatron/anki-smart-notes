@@ -41,6 +41,7 @@ from ...models.smart_fields import (
     TTSPromptTestRequest,
     TTSSmartFieldSettings,
 )
+from ...services.custom_prompt_service import CustomPromptRequest
 from ...services.settings_service import Settings
 from ...services.tutor_instructions_service import (
     NoteTypeInstructions,
@@ -53,6 +54,7 @@ from .models import (
     BrowserFieldTarget,
     ChatGenerationSettingsDto,
     ChatSmartFieldSettingsDto,
+    CustomPromptPayload,
     ExcludedFieldsDto,
     FeedbackPayload,
     ImageGenerationSettingsDto,
@@ -232,6 +234,23 @@ def parse_tts_prompt_test(payload: dict[str, Any]) -> TTSPromptTestRequest:
         card_id=_optional_card_id(payload),
         text=text,
         settings=parse_tts_generation_settings(payload["settings"]),
+    )
+
+
+def parse_custom_prompt(payload: dict[str, Any]) -> CustomPromptRequest:
+    raw = cast(CustomPromptPayload, payload)
+    prompt = raw["prompt"]
+    if not prompt.strip():
+        raise ValueError("prompt must be a non-empty string")
+    parse_generation_settings = {
+        "chat": parse_chat_generation_settings,
+        "tts": parse_tts_generation_settings,
+        "image": parse_image_generation_settings,
+    }[raw["fieldType"]]
+    return CustomPromptRequest(
+        target_id=raw["id"],
+        prompt=prompt,
+        settings=parse_generation_settings(raw["settings"]),
     )
 
 

@@ -252,11 +252,11 @@ def test_closing_windows_by_name_and_all_at_once(windows: SimpleNamespace) -> No
 
     app_windows.close_window("noSmartFields")
     app_windows.close_window("noSmartFields")
-    small.close.assert_called_once_with()
+    small.close_without_asking.assert_called_once_with()
     assert app_windows.is_open("main") and app_windows.is_open("tutor")
 
     app_windows.close_all_windows()
-    main.close.assert_called_once_with()
+    main.close_without_asking.assert_called_once_with()
     tutor.close.assert_called_once_with()
     assert not app_windows.any_open()
 

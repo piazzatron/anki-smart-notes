@@ -124,12 +124,15 @@ def on_browser_row_changed(browser: Browser) -> None:
 
 @unless_changing
 def on_editor_initialized(editor: Editor) -> None:
-    tutor_target_service.register_editor(editor)
+    # The experimental editor (NewEditor) runs these hooks too, with no note to follow.
+    if hasattr(editor, "note"):
+        tutor_target_service.register_editor(editor)
 
 
 @unless_changing
 def on_editor_note_loaded(editor: Editor) -> None:
-    tutor_target_service.on_editor_loaded(editor)
+    if hasattr(editor, "note"):
+        tutor_target_service.on_editor_loaded(editor)
 
 
 @unless_changing

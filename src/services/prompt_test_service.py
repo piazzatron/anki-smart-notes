@@ -24,7 +24,6 @@ Refetches the selected card so tests never trust client note data, generates a
 text, image, or audio preview through the providers. Previews never touch the card.
 """
 
-import base64
 import random
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -41,6 +40,7 @@ from ..chat_provider import chat_provider
 from ..constants import GLOBAL_DECK_ID
 from ..field_resolver import field_resolver
 from ..image_provider import image_provider
+from ..media_utils import data_url
 from ..models.smart_fields import (
     ImagePromptTestRequest,
     RandomTestCardRequest,
@@ -221,7 +221,7 @@ async def run_image_prompt_test(context: ImagePromptTestContext) -> dict[str, An
         raise ValueError("No response received")
 
     return {
-        "dataUrl": _data_url(response["data"], response["content_type"]),
+        "dataUrl": data_url(response["data"], response["content_type"]),
         "fields": _tested_fields(context.note),
     }
 
@@ -253,7 +253,7 @@ async def run_tts_prompt_test(context: TTSPromptTestContext) -> dict[str, str]:
     if not audio:
         raise ValueError("No response received")
 
-    return {"dataUrl": _data_url(audio, _tts_content_type(settings.provider))}
+    return {"dataUrl": data_url(audio, _tts_content_type(settings.provider))}
 
 
 def pick_random_test_card(request: RandomTestCardRequest) -> Optional[Card]:
@@ -303,10 +303,6 @@ def _get_selected_card_note(card_id: CardId) -> Note:
         return mw.col.get_card(card_id).note()
     except NotFoundError as error:
         raise ValueError("The selected card no longer exists") from error
-
-
-def _data_url(data: bytes, content_type: str) -> str:
-    return f"data:{content_type};base64,{base64.b64encode(data).decode('ascii')}"
 
 
 def _tts_content_type(provider: str) -> str:

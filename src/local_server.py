@@ -67,7 +67,12 @@ from .feature_flags import flags
 from .logger import logger
 from .review_claim import get_review_claim_state, send_review_claim
 from .sentry import sentry
-from .services import auth_service, settings_service, store_service
+from .services import (
+    auth_service,
+    custom_prompt_service,
+    settings_service,
+    store_service,
+)
 from .services.anki_history_service import open_profile_history, read_history
 from .services.notes_service import (
     deck_card_counts,
@@ -1012,6 +1017,18 @@ async def _run_test_tts(payload: dict[str, Any]) -> dict[str, str]:
     return await run_tts_prompt_test(context)
 
 
+async def _run_generate_custom_prompt(payload: dict[str, Any]) -> dict[str, Any]:
+    return await custom_prompt_service.generate(dto.parse_custom_prompt(payload))
+
+
+def _run_custom_prompt_fields(payload: dict[str, Any]) -> dict[str, str]:
+    return custom_prompt_service.field_texts(payload["id"])
+
+
+def _run_save_custom_prompt(payload: dict[str, Any]) -> None:
+    custom_prompt_service.save(payload["id"], payload.get("text"))
+
+
 def _run_random_test_card(payload: dict[str, Any]) -> dict[str, Any]:
     card = pick_random_test_card(dto.parse_random_test_card(payload))
     if card is None:
@@ -1367,6 +1384,9 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "prompts.test": _run_test_prompt,
     "images.test": _run_test_image,
     "tts.test": _run_test_tts,
+    "customPrompt.generate": _run_generate_custom_prompt,
+    "customPrompt.fields": _run_custom_prompt_fields,
+    "customPrompt.save": _run_save_custom_prompt,
     "notes.randomTestCard": _run_random_test_card,
     "notes.search": _run_search_notes,
     "noteTypes.describe": _run_describe_note_types,
@@ -1437,7 +1457,10 @@ def _prepare_prompt_generate_args(
     if note_type is None:
         raise ValueError(f"Unknown noteTypeId: {request.note_type_id}")
 
-    deck_name = deck_id_to_name_map().get(request.deck_id)
+    # A card's own deck can be one the map leaves out, like a deck with subdecks.
+    deck_name = deck_id_to_name_map().get(request.deck_id) or (
+        mw.col.decks.name_if_exists(request.deck_id) if mw and mw.col else None
+    )
     if deck_name is None:
         raise ValueError(f"Unknown deckId: {request.deck_id}")
 

@@ -278,6 +278,15 @@ class TTSPromptTestPayload(TypedDict):
     settings: TTSGenerationSettingsDto
 
 
+class CustomPromptPayload(TypedDict):
+    # The target the add-on made when the prompt was opened from a field's menu.
+    id: str
+    fieldType: Literal["chat", "tts", "image"]
+    prompt: str
+    # The field type's generation settings DTO.
+    settings: dict[str, Any]
+
+
 class RandomTestCardPayload(TypedDict):
     noteTypeId: int
     deckId: int

@@ -17,7 +17,6 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-from collections.abc import Callable
 from typing import Optional
 
 from anki.cards import Card
@@ -28,12 +27,24 @@ from ..generation_access import (
     ensure_paid_feature_available,
 )
 from ..generation_events import editor_surface, record_editor_generation
+from ..logger import logger
+from ..models import SmartFieldType
 from ..note_proccessor import NoteProcessor
+from ..services import custom_prompt_service
 from ..telemetry import track_click
-from .custom_prompt import CustomImagePrompt, CustomTextPrompt, CustomTTSPrompt
+from ..utils.notes_utils import get_note_type_id
+from ..web_app import open_window
+from . import app_windows
 from .generate_affordances import missing_inputs_message, show_generated_note
 from .i18n import native_action_text
 from .ui_utils import redraw_reviewer_if_showing, show_message_box
+
+# The web app's window for each kind of one-off prompt.
+CUSTOM_WINDOWS: dict[SmartFieldType, str] = {
+    "chat": "customText",
+    "tts": "customTts",
+    "image": "customImage",
+}
 
 
 class FieldMenu:
@@ -141,66 +152,61 @@ class FieldMenu:
 
     # --------------------- callbacks ----------------------------
 
-    def _make_custom_field_success(self) -> Callable[[Optional[str]], None]:
-        def _on_success(res: Optional[str]) -> None:
-            if res is None:
-                return
+    def write_custom_result(self, value: str) -> None:
+        # The window stays open beside the editor, so a saved note is read again:
+        # its other fields may have changed meanwhile. One that was open in the Add
+        # dialog has an id once it's added.
+        note = self.card.note()
+        saved = bool(note.id)
+        if saved:
+            note.load()
+        elif getattr(self.editor, "note", note) is not note:
+            logger.info("Custom prompt result refused: its unsaved note is gone")
+            raise ValueError("The note this was for isn't open any more.")
+        original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
+        note[self.field_upper] = value
 
-            note = self.card.note()
-            original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
-            note[self.field_upper] = res
+        if saved:
+            mw.col.update_note(note)  # type: ignore
+            redraw_reviewer_if_showing(note.id)
 
-            # Persist only if already in collection, into the note as it's saved
-            # now: its other fields may have changed while the prompt ran.
-            if note.id:
-                saved = mw.col.get_note(note.id)  # type: ignore
-                saved[self.field_upper] = res
-                mw.col.update_note(saved)  # type: ignore
-                redraw_reviewer_if_showing(note.id)
+        # Shows it in either editor, and redraws the Browser's preview.
+        show_generated_note(self.editor, note, original_fields)
 
-            # Shows it in either editor, and redraws the Browser's preview.
-            show_generated_note(self.editor, note, original_fields)
-
-        return _on_success
+    def _open_custom_prompt(self, field_type: SmartFieldType) -> None:
+        note = self.card.note()
+        if not any(app_windows.is_open(window) for window in CUSTOM_WINDOWS.values()):
+            custom_prompt_service.clear_targets()
+        target_id = custom_prompt_service.add_target(
+            note=note,
+            deck_id=self.card.did,
+            field=self.field_upper,
+            write=self.write_custom_result,
+        )
+        open_window(
+            CUSTOM_WINDOWS[field_type],
+            {
+                "id": target_id,
+                "fieldType": field_type,
+                "noteTypeId": get_note_type_id(note),
+                "deckId": self.card.did,
+                "fieldName": self.field_upper,
+            },
+        )
 
     def _on_custom_text(self, _: bool) -> None:
-        if not ensure_generation_available("custom_field"):
-            return
-
-        CustomTextPrompt(
-            note=self.card.note(),
-            deck_id=self.card.did,
-            field_upper=self.field_upper,
-            on_success=self._make_custom_field_success(),
-        ).exec()
+        if ensure_generation_available("custom_field"):
+            self._open_custom_prompt("chat")
 
     def _on_custom_image(self, _: bool) -> None:
-        if not ensure_generation_available(
+        if ensure_generation_available(
             "custom_field"
-        ) or not ensure_paid_feature_available("images", "custom_field"):
-            return
-
-        # This should be called with exec instead of show, but
-        # for some reason having a webview inside of this dialog
-        # causes UI bugs when using exec
-        CustomImagePrompt(
-            note=self.card.note(),
-            deck_id=self.card.did,
-            field_upper=self.field_upper,
-            on_success=self._make_custom_field_success(),
-            parent=self.editor.parentWindow,
-        ).show()
+        ) and ensure_paid_feature_available("images", "custom_field"):
+            self._open_custom_prompt("image")
 
     def _on_custom_tts(self, _: bool) -> None:
-        if not ensure_generation_available("custom_field"):
-            return
-
-        CustomTTSPrompt(
-            note=self.card.note(),
-            deck_id=self.card.did,
-            field_upper=self.field_upper,
-            on_success=self._make_custom_field_success(),
-        ).exec()
+        if ensure_generation_available("custom_field"):
+            self._open_custom_prompt("tts")
 
     def run_custom(self, kind: str) -> None:
         """Opens the custom prompt `kind` ("custom_text", "custom_tts" or

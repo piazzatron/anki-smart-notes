@@ -919,23 +919,6 @@ def test_global_save_ignores_media_input_in_a_shadowing_deck_field() -> None:
     )
 
 
-def test_valid_prompt_fields_exclude_effective_media_fields(monkeypatch) -> None:
-    import src.utils.notes_utils as notes_utils
-
-    service = smart_field_service_for_profile()
-    service.create_smart_field(_tts_field("audio", "Front", deck_id=GLOBAL_DECK_ID))
-    service.create_smart_field(_image_field("Picture", "Draw {{Front}}"))
-    monkeypatch.setattr(notes_utils, "smart_field_service", service)
-    monkeypatch.setattr(
-        notes_utils, "get_fields", lambda _: ["Front", "Audio", "Picture", "Back"]
-    )
-    monkeypatch.setattr(
-        notes_utils, "get_note_type_id_from_name", lambda _: NOTE_TYPE_ID
-    )
-
-    assert notes_utils.get_valid_fields_for_prompt("Basic", 1, "Back") == ["Front"]
-
-
 def test_smart_fields_are_scoped_to_profile() -> None:
     profile_1_service = smart_field_service_for_profile("Profile 1")
     profile_2_service = smart_field_service_for_profile("Profile 2")

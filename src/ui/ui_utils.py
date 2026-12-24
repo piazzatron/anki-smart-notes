@@ -23,7 +23,7 @@ from anki.cards import CardId
 from anki.collection import SearchNode
 from anki.decks import DeckId
 from anki.models import NotetypeId
-from aqt import QFont, QFormLayout, QMessageBox, QPushButton, Qt, dialogs, mw
+from aqt import QMessageBox, QPushButton, dialogs, mw
 
 
 def redraw_reviewer_if_showing(note_id: int) -> None:
@@ -154,24 +154,3 @@ def show_message_box(
 
     val = msg.exec()
     return msg.clickedButton() == ok_button or val == QMessageBox.StandardButton.Ok
-
-
-def default_form_layout() -> QFormLayout:
-    form = QFormLayout()
-    form.setVerticalSpacing(12)
-    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-    form.setFormAlignment(Qt.AlignmentFlag.AlignLeft)
-    return form
-
-
-# UI constants
-font_small = QFont()
-font_small.setPointSize(10)
-
-font_large = QFont()
-font_large.setPointSize(16)
-font_large.setBold(True)
-
-font_bold = QFont()
-font_bold.setBold(True)
-font_bold.setPointSize(12)
