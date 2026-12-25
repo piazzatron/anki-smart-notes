@@ -20,6 +20,8 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 from typing import Optional
 
 from anki.cards import Card
+from anki.errors import NotFoundError
+from anki.notes import NoteId
 from aqt import QAction, QMenu, browser, editor, mw
 
 from ..generation_access import (
@@ -31,11 +33,17 @@ from ..logger import logger
 from ..models import SmartFieldType
 from ..note_proccessor import NoteProcessor
 from ..services import custom_prompt_service
+from ..services.custom_prompt_service import WriteDone
 from ..telemetry import track_click
 from ..utils.notes_utils import get_note_type_id
 from ..web_app import open_window
 from . import app_windows
-from .generate_affordances import missing_inputs_message, show_generated_note
+from .generate_affordances import (
+    is_new_add,
+    missing_inputs_message,
+    show_generated_note,
+    write_to_draft,
+)
 from .i18n import native_action_text
 from .ui_utils import redraw_reviewer_if_showing, show_message_box
 
@@ -152,26 +160,61 @@ class FieldMenu:
 
     # --------------------- callbacks ----------------------------
 
-    def write_custom_result(self, value: str) -> None:
-        # The window stays open beside the editor, so a saved note is read again:
-        # its other fields may have changed meanwhile. One that was open in the Add
-        # dialog has an id once it's added.
+    def write_custom_result(self, value: str, on_done: WriteDone) -> None:
+        """Writes a one-off result into the field, and calls `on_done` with None, or
+        with why it couldn't. The window stays open beside the editor, so the note may
+        have been edited or added since."""
         note = self.card.note()
-        saved = bool(note.id)
-        if saved:
-            note.load()
-        elif getattr(self.editor, "note", note) is not note:
-            logger.info("Custom prompt result refused: its unsaved note is gone")
-            raise ValueError("The note this was for isn't open any more.")
+
+        if not note.id and is_new_add(self.editor):
+
+            def on_written(added: Optional[NoteId], problem: Optional[str]) -> None:
+                if added:
+                    self._write_to_saved(added, value, on_done)
+                elif problem:
+                    self._refuse(problem, on_done)
+                else:
+                    on_done(None)
+
+            write_to_draft(self.editor, note, self.field_upper, value, on_written)
+        elif note.id:
+            # One that was open in the classic Add dialog has an id once it's added.
+            self._write_to_saved(note.id, value, on_done)
+        elif getattr(self.editor, "note", None) is note:
+            original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
+            note[self.field_upper] = value
+            show_generated_note(self.editor, note, original_fields)
+            on_done(None)
+        else:
+            self._refuse("its editor is on another note", on_done)
+
+    def _write_to_saved(self, note_id: NoteId, value: str, on_done: WriteDone) -> None:
+        # Read again, for its other fields. The card's own note is updated in place,
+        # since the editor may share it.
+        note = self.card.note()
+        try:
+            if note.id:
+                note.load()
+            else:
+                note = mw.col.get_note(note_id)  # type: ignore
+        except NotFoundError:
+            self._refuse("it was deleted", on_done)
+            return
+        if self.field_upper not in note:
+            self._refuse("its field is gone", on_done)
+            return
         original_fields = [note[name] for name in note.keys()]  # noqa: SIM118
         note[self.field_upper] = value
-
-        if saved:
-            mw.col.update_note(note)  # type: ignore
-            redraw_reviewer_if_showing(note.id)
+        mw.col.update_note(note)  # type: ignore
+        redraw_reviewer_if_showing(note.id)
 
         # Shows it in either editor, and redraws the Browser's preview.
         show_generated_note(self.editor, note, original_fields)
+        on_done(None)
+
+    def _refuse(self, reason: str, on_done: WriteDone) -> None:
+        logger.info(f"Custom prompt result refused: {reason}")
+        on_done("The note or field this was for isn't there any more.")
 
     def _open_custom_prompt(self, field_type: SmartFieldType) -> None:
         note = self.card.note()

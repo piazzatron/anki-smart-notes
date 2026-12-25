@@ -18,14 +18,19 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import asyncio
-from typing import Any
+import base64
+import json
+import re
+from typing import Any, Optional
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fixtures import MockNote
+from anki.notes_pb2 import AddNoteResponse
+from fixtures import NOTE_TYPE_ID, MockNote
 
 import src.services.custom_prompt_service as service
 import src.ui.field_menu as field_menu
+import src.ui.generate_affordances as generate_affordances
 from src.web.dto import parse_custom_prompt
 
 CHAT = {
@@ -70,12 +75,24 @@ def providers(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def open_target(note: MockNote, written: list[str]) -> str:
+    def write_value(value: str, on_done: service.WriteDone) -> None:
+        written.append(value)
+        on_done(None)
+
     return service.add_target(
         note=note,  # type: ignore[arg-type]
         deck_id=1,  # type: ignore[arg-type]
         field="Back",
-        write=written.append,
+        write=write_value,
     )
+
+
+def save(target_id: str, text: Optional[str]) -> Optional[str]:
+    """Saves, and returns why it couldn't, if it couldn't."""
+    outcomes: list[Optional[str]] = []
+    service.save(target_id, text, outcomes.append)
+    [problem] = outcomes
+    return problem
 
 
 def generate(
@@ -104,11 +121,11 @@ def test_text_fills_in_fields_and_saves_as_the_user_left_it(
     assert result == {"text": "**hello**"}
     assert written == []
 
-    service.save(target, "**hello** there\nyou")
+    save(target, "**hello** there\nyou")
     assert written == ["<strong>hello</strong> there<br>you"]
     # The window closes on a save, so its target is gone.
     with pytest.raises(ValueError):
-        service.save(target, "again")
+        save(target, "again")
 
 
 @pytest.mark.parametrize(
@@ -132,7 +149,7 @@ def test_media_reaches_the_collection_only_on_save(
     generate(target, field_type, settings, "hola")
     assert providers["media"] == {}
 
-    service.save(target, None)
+    save(target, None)
     (name,) = providers["media"]
     assert name.endswith(f".{ext}")
     assert written[0].startswith(f"{start}{name}")
@@ -165,6 +182,14 @@ def field_menu_on(note: MockNote, editor_note: object) -> field_menu.FieldMenu:
     )
 
 
+def write(menu: field_menu.FieldMenu, value: str) -> Optional[str]:
+    """Writes a result, and returns why it couldn't, if it couldn't."""
+    outcomes: list[Optional[str]] = []
+    menu.write_custom_result(value, outcomes.append)
+    [problem] = outcomes
+    return problem
+
+
 @pytest.mark.parametrize("still_shown", [True, False])
 def test_an_unsaved_note_is_written_only_while_its_editor_shows_it(
     monkeypatch: pytest.MonkeyPatch, still_shown: bool
@@ -173,11 +198,7 @@ def test_an_unsaved_note_is_written_only_while_its_editor_shows_it(
     monkeypatch.setattr(field_menu, "show_generated_note", MagicMock())
     menu = field_menu_on(note, note if still_shown else object())
 
-    if still_shown:
-        menu.write_custom_result("hello")
-    else:
-        with pytest.raises(ValueError):
-            menu.write_custom_result("hello")
+    assert (write(menu, "hello") is None) == still_shown
     assert note["Back"] == ("hello" if still_shown else "")
 
 
@@ -194,6 +215,115 @@ def test_a_note_added_while_the_window_was_open_keeps_its_newer_fields(
 
     note.id = 7
     note.load = lambda: note.__setitem__("Front", "adiós")  # type: ignore[attr-defined]
-    menu.write_custom_result("bye")
 
+    assert write(menu, "bye") is None
     assert saved == [{"Front": "adiós", "Back": "bye"}]
+
+
+class ExperimentalAdd:
+    """The experimental editor's Add dialog, whose page answers with what became of
+    draft 1 and the note it shows now. `written` is each set of fields put in it."""
+
+    def __init__(self, page: Optional[dict[str, Any]]) -> None:
+        self.addMode = True
+        self.parentWindow = None
+        self.page = page
+        self.written: list[list[str]] = []
+        self.web = self
+
+    def evalWithCallback(self, js: str, callback: Any) -> None:  # noqa: N802
+        if "setFields(" not in js:
+            callback(self.page if "smartNotesDrafts" in js else None)
+            return
+        # The last list in the script is what it puts in the page.
+        self.written.append(json.loads(re.findall(r"= (\[.*\]);", js)[-1])[1])
+        callback(True)
+
+
+def page_showing(fields: list[str], **changes: Any) -> dict[str, Any]:
+    info = {"id": "0", "mid": str(NOTE_TYPE_ID), "fields": fields}
+    return {"added": None, "adding": False, "shown": True, "info": info, **changes}
+
+
+@pytest.mark.parametrize(
+    ("page", "in_page", "in_collection", "is_saved"),
+    [
+        # Its other fields were edited: those edits stay.
+        (page_showing(["adiós", ""]), [["adiós", "hello"]], [], True),
+        # It was added, and the page shows the next note, blank like it was.
+        (
+            page_showing(
+                ["", ""],
+                shown=False,
+                added=base64.b64encode(
+                    AddNoteResponse(note_id=7).SerializeToString()
+                ).decode(),
+            ),
+            [],
+            [{"Front": "added", "Back": "hello"}],
+            True,
+        ),
+        # Another note took its place without it being added.
+        (page_showing(["", ""], shown=False), [], [], False),
+        # Its note type changed, so its fields did too.
+        (
+            page_showing([], info={"id": "0", "mid": "5", "fields": ["", ""]}),
+            [],
+            [],
+            False,
+        ),
+        # The page is gone.
+        (None, [], [], False),
+    ],
+)
+def test_a_result_reaches_only_its_own_note_in_the_experimental_add_dialog(
+    monkeypatch: pytest.MonkeyPatch,
+    providers: dict[str, Any],
+    page: Optional[dict[str, Any]],
+    in_page: list[list[str]],
+    in_collection: list[dict[str, str]],
+    is_saved: bool,
+) -> None:
+    note = MockNote({"Front": "", "Back": ""}, note_id=0)
+    saved: list[dict[str, str]] = []
+    col = MagicMock(
+        update_note=lambda n: saved.append(dict(n.items())),
+        get_note=lambda id: MockNote({"Front": "added", "Back": ""}, note_id=id),
+    )
+    col.media.escape_media_filenames = lambda value: value
+    col.models.field_names = lambda _: ["Front", "Back"]
+    for module in (field_menu, generate_affordances):
+        monkeypatch.setattr(module, "mw", MagicMock(col=col))
+    monkeypatch.setattr(field_menu, "redraw_reviewer_if_showing", MagicMock())
+    monkeypatch.setattr(generate_affordances, "_drafts", {note: 1})
+    dialog = ExperimentalAdd(page)
+    menu = field_menu.FieldMenu(
+        editor_instance=dialog,  # type: ignore[arg-type]
+        menu=None,
+        processor=MagicMock(),
+        card=MagicMock(note=lambda: note),
+        field_upper="Back",
+        is_smart_field=False,
+    )
+    target = service.add_target(
+        note=note,  # type: ignore[arg-type]
+        deck_id=1,  # type: ignore[arg-type]
+        field="Back",
+        write=menu.write_custom_result,
+    )
+
+    assert (save(target, "hello") is None) == is_saved
+    assert dialog.written == in_page
+    assert saved == in_collection
+    # A refused result can still be saved.
+    assert (target in service._targets) != is_saved  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_result_for_a_field_that_was_removed_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    note = MockNote({"Front": "hola"}, note_id=7)
+    note.load = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setattr(field_menu, "mw", MagicMock())
+
+    assert write(field_menu_on(note, note), "hello") is not None

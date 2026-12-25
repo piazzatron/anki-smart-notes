@@ -60,13 +60,17 @@ class _Media:
     ext: str
 
 
+# Told how writing a result went: None, or why it couldn't be written.
+WriteDone = Callable[[Optional[str]], None]
+
+
 @dataclass
 class _Target:
     note: Note
     deck_id: DeckId
     field: str
     # Writes a value into the field, in the editor and the collection.
-    write: Callable[[str], None]
+    write: Callable[[str, WriteDone], None]
     # The last image or audio generated, not yet in the media folder.
     media: Optional[_Media] = None
 
@@ -75,7 +79,7 @@ _targets: dict[str, _Target] = {}
 
 
 def add_target(
-    *, note: Note, deck_id: DeckId, field: str, write: Callable[[str], None]
+    *, note: Note, deck_id: DeckId, field: str, write: Callable[[str, WriteDone], None]
 ) -> str:
     target_id = uuid4().hex
     _targets[target_id] = _Target(note, deck_id, field, write)
@@ -166,12 +170,13 @@ async def generate(request: CustomPromptRequest) -> dict[str, Any]:
     return {"dataUrl": data_url(audio, "audio/wav" if ext == "wav" else "audio/mpeg")}
 
 
-def save(target_id: str, text: Optional[str]) -> None:
+def save(target_id: str, text: Optional[str], on_done: WriteDone) -> None:
     """Puts the result into the field: `text` as the user left it, or the last image
-    or audio generated. Main thread only."""
+    or audio generated, and calls `on_done` once it's there, or with why it isn't. The
+    target stays until then, so a refused result can be saved again. Main thread only."""
     target = _get_target(target_id)
     if text is not None:
-        target.write(convert_markdown_to_html(text.strip()))
+        value = convert_markdown_to_html(text.strip())
     elif target.media is not None:
         media = target.media
         path = write_media(
@@ -181,12 +186,18 @@ def save(target_id: str, text: Optional[str]) -> None:
             logger.info("Custom prompt result refused: the collection is closed")
             raise ValueError("Anki's collection is not open")
         is_audio = media.ext in ("mp3", "wav")
-        target.write(f"[sound:{path}]" if is_audio else f'<img src="{path}"/>')
+        value = f"[sound:{path}]" if is_audio else f'<img src="{path}"/>'
     else:
         logger.info("Custom prompt result refused: nothing generated")
         raise ValueError("Nothing has been generated yet")
-    del _targets[target_id]
-    logger.info("Saved a custom prompt's result to its field")
+
+    def on_written(problem: Optional[str]) -> None:
+        if problem is None:
+            _targets.pop(target_id, None)
+            logger.info("Saved a custom prompt's result to its field")
+        on_done(problem)
+
+    target.write(value, on_written)
 
 
 def _nothing_generated(kind: str) -> ValueError:

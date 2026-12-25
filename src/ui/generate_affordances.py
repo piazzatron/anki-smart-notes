@@ -17,9 +17,11 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import base64
 import json
 import sys
 import time
+import weakref
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional, Union
@@ -966,7 +968,7 @@ def editor_card(e: editor.Editor) -> Optional[Card]:
     return card
 
 
-def _is_new_add(e: editor.Editor) -> bool:
+def is_new_add(e: editor.Editor) -> bool:
     """Whether e is the experimental editor's Add dialog, whose unsaved note,
     note type and deck exist only in its webview."""
     return not hasattr(e, "note") and bool(getattr(e, "addMode", False))
@@ -974,8 +976,46 @@ def _is_new_add(e: editor.Editor) -> bool:
 
 # Reads the experimental Add dialog's note and chosen deck, and watches its
 # note type and deck choosers, which tell Python nothing when they change.
+# Unsaved notes all have id 0, so it also numbers them as the page goes through
+# them, and keeps Anki's reply (an AddNoteResponse) for each one that's added.
 _READ_ADD_PAGE_JS = """
 (() => {
+  if (!window.smartNotesDrafts && window.loadNote) {
+    const drafts = { current: 0, added: {}, adding: false, reopening: false };
+    window.smartNotesDrafts = drafts;
+    const { fetch, loadNote, reloadNoteIfEmpty } = window;
+    window.fetch = async (url, options) => {
+      const path = String(url);
+      if (drafts.reopening && path.endsWith("/newNote")) drafts.current += 1;
+      if (!path.endsWith("/addNote")) return fetch(url, options);
+      drafts.adding = true;
+      try {
+        const response = await fetch(url, options);
+        if (response.ok) {
+          const reply = new Uint8Array(await response.clone().arrayBuffer());
+          drafts.added[drafts.current] = btoa(String.fromCharCode(...reply));
+          drafts.current += 1;
+        }
+        return response;
+      } finally {
+        drafts.adding = false;
+      }
+    };
+    // How Anki puts another note in the dialog, and a new one when it's opened
+    // again on a blank note.
+    window.loadNote = (...args) => {
+      drafts.current += 1;
+      return loadNote(...args);
+    };
+    window.reloadNoteIfEmpty = async (...args) => {
+      drafts.reopening = true;
+      try {
+        return await reloadNoteIfEmpty(...args);
+      } finally {
+        drafts.reopening = false;
+      }
+    };
+  }
   const bar = document.querySelector(".top-bar");
   if (bar && !window.smartNotesWatchesChoosers) {
     window.smartNotesWatchesChoosers = true;
@@ -985,12 +1025,19 @@ _READ_ADD_PAGE_JS = """
   }
   try {
     const deck = document.querySelector(".deck-chooser .chooser-button");
-    return { info: getNoteInfo(), deck: deck ? deck.textContent.trim() : null };
+    return {
+      info: getNoteInfo(),
+      deck: deck ? deck.textContent.trim() : null,
+      draft: window.smartNotesDrafts?.current,
+    };
   } catch {
     return null;
   }
 })()
 """
+
+# The page's number for each unsaved note read from an experimental Add dialog.
+_drafts: "weakref.WeakKeyDictionary[Note, int]" = weakref.WeakKeyDictionary()
 
 # The pycmd the experimental Add dialog sends when its note type or deck changes.
 EDITOR_CHANGED_COMMAND = "smartNotesEditorChanged"
@@ -999,7 +1046,7 @@ EDITOR_CHANGED_COMMAND = "smartNotesEditorChanged"
 def with_editor_card(e: editor.Editor, on_card: Callable[[Card], None]) -> None:
     """Calls `on_card` with `editor_card`, or in the experimental Add dialog
     with an unsaved card built from its page, once the page answers."""
-    if not _is_new_add(e):
+    if not is_new_add(e):
         card = editor_card(e)
         if card:
             on_card(card)
@@ -1017,6 +1064,7 @@ def with_editor_card(e: editor.Editor, on_card: Callable[[Card], None]) -> None:
             return
         note = Note(col, note_type)
         note.fields = list(info["fields"])
+        _drafts[note] = page["draft"]
         card = note.ephemeral_card()
 
         # Deck names are unique, so the chooser's label names exactly one deck.
@@ -1048,6 +1096,14 @@ _SET_PAGE_FIELDS_JS = """
   pycmd(command);
 })();
 """
+
+
+def _set_fields_js(names: list[str], values: list[str], changed: list[int]) -> str:
+    # The page takes media references escaped, as Anki's own loadNote does.
+    escaped = [mw.col.media.escape_media_filenames(v) for v in values]  # type: ignore
+    return _SET_PAGE_FIELDS_JS % json.dumps(
+        [names, escaped, changed, EDITOR_CHANGED_COMMAND]
+    )
 
 
 def _write_back_to_page(
@@ -1085,19 +1141,104 @@ def _write_back_to_page(
             generated[i] if i in generated and value == original_fields[i] else value
             for i, value in enumerate(current)
         ]
-        # The page takes media references escaped, as Anki's own loadNote does.
-        escaped = [mw.col.media.escape_media_filenames(v) for v in values]
         changed = [i for i, value in enumerate(values) if value != current[i]]
-        e.web.eval(
-            _SET_PAGE_FIELDS_JS
-            % json.dumps([note.keys(), escaped, changed, EDITOR_CHANGED_COMMAND])
-        )
+        e.web.eval(_set_fields_js(note.keys(), values, changed))
 
     if generated and e.web:
         e.web.evalWithCallback(
             "(() => { try { return getNoteInfo(); } catch { return null; } })()",
             on_info,
         )
+
+
+# What became of a draft, by its number, and the note the page shows now.
+_READ_DRAFT_JS = """
+(() => {
+  try {
+    const { current, added, adding } = window.smartNotesDrafts;
+    const draft = %s;
+    return {
+      added: added[draft],
+      adding,
+      shown: current === draft,
+      info: getNoteInfo(),
+    };
+  } catch {
+    return null;
+  }
+})()
+"""
+
+# Writes to a draft if the page is still as it was read, and says whether it was.
+_WRITE_DRAFT_JS = """
+(() => {
+  const [draft, fields] = %s;
+  const { adding, current } = window.smartNotesDrafts;
+  const shown = JSON.stringify(getNoteInfo().fields);
+  if (adding || current !== draft || shown !== JSON.stringify(fields)) return false;
+  %s
+  return true;
+})()
+"""
+
+# How long to wait before looking again at a page that's adding its note.
+_ADDING_RETRY_MS = 100
+
+
+def write_to_draft(
+    e: editor.Editor,
+    note: Note,
+    field: str,
+    value: str,
+    on_done: Callable[[Optional[NoteId], Optional[str]], None],
+) -> None:
+    """Puts `value` in one field of an unsaved note in the experimental Add
+    dialog, keeping whatever else the user has changed on it. Calls `on_done`
+    once it's there. If the note has been added meanwhile, it's a saved note for
+    the caller to write to, so `on_done` gets its id instead; if it's gone, it
+    gets the reason, for the log."""
+    draft = _drafts[note]
+
+    def read() -> None:
+        if e.web:
+            e.web.evalWithCallback(_READ_DRAFT_JS % draft, on_page)
+        else:
+            on_done(None, "the Add dialog is closed")
+
+    def on_page(page: Optional[dict[str, Any]]) -> None:
+        if not page or not e.web or not mw or not mw.col:
+            on_done(None, "the Add dialog's page is gone")
+            return
+        if page["adding"]:
+            QTimer.singleShot(_ADDING_RETRY_MS, read)
+            return
+        if page.get("added"):
+            from anki.notes_pb2 import AddNoteResponse
+
+            reply = AddNoteResponse.FromString(base64.b64decode(page["added"]))
+            on_done(NoteId(reply.note_id), None)
+            return
+        if not page["shown"]:
+            on_done(None, "the Add dialog is on another note")
+            return
+        info = page["info"]
+        note_type = mw.col.models.get(note.mid)
+        names = mw.col.models.field_names(note_type) if note_type else []
+        if int(info["mid"]) != note.mid or field not in names:
+            on_done(None, "its note type changed")
+            return
+
+        index = names.index(field)
+        fields: list[str] = info["fields"]
+        values = [value if i == index else old for i, old in enumerate(fields)]
+        e.web.evalWithCallback(
+            _WRITE_DRAFT_JS
+            % (json.dumps([draft, fields]), _set_fields_js(names, values, [index])),
+            # Typed in, or added, since it was read: look again.
+            lambda written: on_done(None, None) if written else read(),
+        )
+
+    read()
 
 
 def show_generated_note(
@@ -1390,7 +1531,7 @@ def refresh_editor(e: editor.Editor) -> None:
         }
         e.web.eval(_FIELD_MENU_JS % json.dumps(menu))
 
-    if _is_new_add(e):
+    if is_new_add(e):
         with_editor_card(
             e,
             lambda card: _draw_editor(

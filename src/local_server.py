@@ -1025,8 +1025,31 @@ def _run_custom_prompt_fields(payload: dict[str, Any]) -> dict[str, str]:
     return custom_prompt_service.field_texts(payload["id"])
 
 
-def _run_save_custom_prompt(payload: dict[str, Any]) -> None:
-    custom_prompt_service.save(payload["id"], payload.get("text"))
+# A page that closes mid-save never answers.
+SAVE_TIMEOUT_SEC = 15
+
+
+async def _run_save_custom_prompt(payload: dict[str, Any]) -> None:
+    # The experimental editor's page answers later, on the main thread.
+    loop = asyncio.get_running_loop()
+    saved: asyncio.Future[Optional[str]] = loop.create_future()
+
+    def on_done(problem: Optional[str]) -> None:
+        loop.call_soon_threadsafe(
+            lambda: None if saved.done() else saved.set_result(problem)
+        )
+
+    def save() -> None:
+        custom_prompt_service.save(payload["id"], payload.get("text"), on_done)
+
+    await loop.run_in_executor(None, lambda: _run_on_main_sync(save))
+    try:
+        problem = await asyncio.wait_for(saved, SAVE_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        logger.warning("Custom prompt result: the editor's page never answered")
+        problem = "Anki's editor didn't answer. Check the field, then try again."
+    if problem is not None:
+        raise ValueError(problem)
 
 
 def _run_random_test_card(payload: dict[str, Any]) -> dict[str, Any]:
