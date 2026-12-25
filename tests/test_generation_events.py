@@ -79,6 +79,59 @@ def test_editor_session_outcome(sent, note_id, added, action, outcome, surface):
     assert properties["outcome"] == outcome
     assert properties["surface"] == surface
     assert properties["seconds"] >= 0
+    # Nothing was stored, so there's nothing to name
+    assert "generations" not in properties
+
+
+@pytest.mark.parametrize("added", [True, False])
+def test_each_stored_result_gets_its_own_outcome(sent, added):
+    from src.generation_events import (
+        on_editor_did_load_note,
+        on_typing,
+        remember_generation,
+    )
+
+    fields = {"Word": "gato", "Meaning": "", "Example": "", "Hint": ""}
+    note = MockNote(fields, note_id=0)
+    editor = FakeEditor(note)
+
+    def store(**ids: str) -> None:
+        for name, generation_id in ids.items():
+            remember_generation(
+                note, name, {"generation_id": generation_id, "deck": ""}
+            )
+
+    store(Meaning="meaning-1", Example="example-1", Hint="hint-1")
+    generate(editor, {"Meaning": "cat", "Example": "El gato duerme.", "Hint": "meow"})
+    # Typed in, then generated again: the first result was replaced
+    editor.currentField = 1
+    on_typing(note)
+    store(Meaning="meaning-2")
+    generate(editor, {"Meaning": "a cat"})
+    # The same answer again still replaces the result
+    store(Hint="hint-2")
+    generate(editor, {"Hint": "meow"})
+    editor.currentField = 2
+    on_typing(note)
+    if added:
+        note.id = 1795510703110
+
+    editor.note = MockNote({"Word": ""}, note_id=0)
+    on_editor_did_load_note(editor)
+
+    ((_, properties),) = sent
+    outcomes = {g["id"]: g["outcome"] for g in properties["generations"]}
+    if added:
+        assert outcomes == {
+            "meaning-1": "regenerated",
+            "meaning-2": "kept",
+            "example-1": "edited",
+            "hint-1": "regenerated",
+            "hint-2": "kept",
+        }
+    else:
+        assert len(outcomes) == 5
+        assert set(outcomes.values()) == {"discarded"}
 
 
 def test_reloading_the_same_note_keeps_the_session(sent):

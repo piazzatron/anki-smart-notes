@@ -40,6 +40,17 @@ GenerationSurface = Literal[
 class GenerationTarget(TypedDict, total=False):
     # The field generated into, left out when the result goes nowhere yet
     field: str
+    # From StoredGeneration, with the content_store flag on
+    generation_id: str
+    deck: str
+
+
+class StoredGeneration(TypedDict):
+    """What the server files a kept result under, sent only with the content_store
+    flag on: an ID to report its outcome by, and the card's full deck name."""
+
+    generation_id: str
+    deck: str
 
 
 class GenerationExtra(GenerationTarget):
@@ -48,7 +59,9 @@ class GenerationExtra(GenerationTarget):
 
 
 def generation_extra(
-    surface: GenerationSurface, field: Union[str, None] = None
+    surface: GenerationSurface,
+    field: Union[str, None] = None,
+    stored: Union[StoredGeneration, None] = None,
 ) -> GenerationExtra:
     """The request's `extra`. generation_source is derived from the surface and
     still sent, since servers and analytics from before surface read it."""
@@ -58,6 +71,9 @@ def generation_extra(
     extra: GenerationExtra = {"generation_source": source, "surface": surface}
     if field:
         extra["field"] = field
+    if stored:
+        extra["generation_id"] = stored["generation_id"]
+        extra["deck"] = stored["deck"]
     return extra
 
 

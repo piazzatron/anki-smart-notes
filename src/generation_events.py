@@ -23,13 +23,18 @@ import weakref
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
+from uuid import uuid4
 
 import aiohttp
+from anki.decks import DeckId
 from anki.notes import Note
+from aqt import mw
 from aqt.qt import QEvent, QObject
 
 from .addon_files import unless_changing
+from .feature_flags import flags
 from .models import GenerationSurface
+from .models.providers import StoredGeneration
 from .telemetry import track_event
 from .utils import run_on_main
 
@@ -125,6 +130,28 @@ class BackgroundOutcomes:
         track_reason_counts("failed", failures, self._surface)
 
 
+# The stored result each generated field holds, by note
+_generation_ids: "weakref.WeakKeyDictionary[Note, dict[str, str]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def new_stored_generation(deck_id: DeckId) -> Optional[StoredGeneration]:
+    """What a generation on a card in this deck is stored under, or None while the
+    server isn't keeping results: then nothing about it is sent."""
+    if not flags.content_store or not mw or not mw.col:
+        return None
+    return {"generation_id": str(uuid4()), "deck": mw.col.decks.name(deck_id)}
+
+
+def remember_generation(
+    note: Note, field_name: str, stored: Optional[StoredGeneration]
+) -> None:
+    """Notes which stored result a field now holds, to report what becomes of it."""
+    if stored:
+        _generation_ids.setdefault(note, {})[field_name] = stored["generation_id"]
+
+
 @dataclass
 class _EditorSession:
     """Generations shown in one classic editor on one note."""
@@ -140,6 +167,11 @@ class _EditorSession:
     generated_at: float = 0.0
     regenerated: bool = False
     edited: bool = False
+    # Stored results: the one each field holds, the ones since replaced, and the
+    # fields typed in after generating
+    generation_ids: dict[str, str] = field(default_factory=dict)
+    replaced_ids: list[str] = field(default_factory=list)
+    edited_fields: set[str] = field(default_factory=set)
 
 
 _sessions: dict[int, _EditorSession] = {}
@@ -162,11 +194,14 @@ def record_editor_generation(
         for name, before in zip(note.keys(), original_fields)  # noqa: SIM118
         if note[name] != before
     }
-    if not changed:
-        return
-
     key = id(editor)
     session = _sessions.get(key)
+    if not changed:
+        # A regeneration can answer the same again, and still replaces the result
+        if session and _shows(editor, session):
+            _hold_results(session, note, session.generated.keys())
+        return
+
     if session and not _shows(editor, session):
         end_editor_session(key)
         session = None
@@ -181,10 +216,24 @@ def record_editor_generation(
 
     if session.run is not original_fields and session.generated.keys() & changed:
         session.regenerated = True
+    _hold_results(session, note, session.generated.keys() | changed.keys())
     session.run = original_fields
     session.note = weakref.ref(note)
     session.generated.update(changed)
     session.generated_at = time.monotonic()
+
+
+def _hold_results(session: _EditorSession, note: Note, names: Iterable[str]) -> None:
+    """Moves the session on to the stored results these fields hold now."""
+    ids = _generation_ids.get(note, {})
+    for name in names:
+        previous = session.generation_ids.get(name)
+        if name not in ids or previous == ids[name]:
+            continue
+        if previous:
+            session.replaced_ids.append(previous)
+        session.generation_ids[name] = ids[name]
+        session.edited_fields.discard(name)
 
 
 @unless_changing
@@ -195,8 +244,10 @@ def on_typing(note: Note) -> None:
         index = getattr(editor, "currentField", None)
         if editor is None or index is None or editor.note is not note:
             continue
-        if note.keys()[index] in session.generated:  # noqa: SIM118
+        name = note.keys()[index]
+        if name in session.generated:
             session.edited = True
+            session.edited_fields.add(name)
 
 
 @unless_changing
@@ -222,14 +273,27 @@ def end_editor_session(editor_key: int) -> None:
         outcome = "edited"
     else:
         outcome = "kept"
-    track_event(
-        "generation_outcome",
-        {
-            "outcome": outcome,
-            "surface": session.surface,
-            "seconds": round(time.monotonic() - session.generated_at, 1),
-        },
-    )
+    properties: dict[str, Any] = {
+        "outcome": outcome,
+        "surface": session.surface,
+        "seconds": round(time.monotonic() - session.generated_at, 1),
+    }
+    generations = _stored_outcomes(session, discarded=outcome == "discarded")
+    if generations:
+        properties["generations"] = generations
+    track_event("generation_outcome", properties)
+
+
+def _stored_outcomes(session: _EditorSession, discarded: bool) -> list[dict[str, str]]:
+    """What became of each stored result in the session, for the content store."""
+    outcomes = dict.fromkeys(session.replaced_ids, "regenerated")
+    for name, generation_id in session.generation_ids.items():
+        edited = name in session.edited_fields
+        outcomes[generation_id] = "edited" if edited else "kept"
+    return [
+        {"id": generation_id, "outcome": "discarded" if discarded else outcome}
+        for generation_id, outcome in outcomes.items()
+    ]
 
 
 class _EditorHideWatcher(QObject):

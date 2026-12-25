@@ -32,6 +32,7 @@ from .app_state import (
     is_free_plan,
 )
 from .chat_provider import ChatProvider, chat_provider
+from .generation_events import new_stored_generation, remember_generation
 from .image_provider import ImageProvider, ImageResponse, image_provider
 from .image_utils import download_and_embed_images
 from .logger import logger
@@ -51,6 +52,7 @@ from .models import (
     TTSModels,
     TTSProviders,
 )
+from .models.providers import StoredGeneration
 from .models.smart_fields import (
     ChatSmartFieldSettings,
     ImageSmartFieldSettings,
@@ -90,12 +92,14 @@ class FieldResolver:
         node: FieldNode,
         note: Note,
         surface: GenerationSurface,
+        deck_id: DeckId,
         show_error_box: bool = False,
     ) -> Optional[str]:
         # Only show error box if we're running on the target node
         input = node.input
         field_type: SmartFieldType = node.smart_field.field_type
         settings = node.smart_field.settings
+        stored = new_stored_generation(deck_id)
 
         # The free plan has no image generation. Skip those fields quietly
         # rather than fail every note that has one.
@@ -158,6 +162,7 @@ class FieldResolver:
                 show_error_box=show_error_box,
                 surface=surface,
                 field=node.field_upper,
+                stored=stored,
             )
 
             if not tts_response:
@@ -167,6 +172,7 @@ class FieldResolver:
             file_name = get_media_path(note, node.field, audio_ext)
             path = media.write_data(file_name, tts_response)
 
+            remember_generation(note, node.field_upper, stored)
             return f"[sound:{path}]"
 
         elif field_type == "chat":
@@ -177,7 +183,7 @@ class FieldResolver:
                 node.skip_reason = "inputs_empty"
                 return None
 
-            return await self.get_chat_response(
+            response = await self.get_chat_response(
                 note=note,
                 deck_id=node.smart_field.deck_id,
                 prompt=input,
@@ -191,7 +197,11 @@ class FieldResolver:
                 show_error_box=show_error_box,
                 surface=surface,
                 field=node.field_upper,
+                stored=stored,
             )
+            if response:
+                remember_generation(note, node.field_upper, stored)
+            return response
 
         elif field_type == "image":
             if not isinstance(settings, ImageSmartFieldSettings):
@@ -219,6 +229,7 @@ class FieldResolver:
                 show_error_box=show_error_box,
                 surface=surface,
                 field=node.field_upper,
+                stored=stored,
             )
             if not image_response:
                 return None
@@ -226,6 +237,7 @@ class FieldResolver:
             ext = ext_from_content_type(image_response["content_type"])
             file_name = get_media_path(note, node.field, ext)
             path = media.write_data(file_name, image_response["data"])
+            remember_generation(note, node.field_upper, stored)
             return f'<img src="{path}"/>'
         else:
             raise Exception(f"Unexpected note type {field_type}")
@@ -242,6 +254,7 @@ class FieldResolver:
         strip_html: bool,
         surface: GenerationSurface,
         field: Optional[str] = None,
+        stored: Optional[StoredGeneration] = None,
         web_search: bool = False,
         reasoning_level: ChatReasoningLevel = "off",
         show_error_box: bool = True,
@@ -269,6 +282,7 @@ class FieldResolver:
                 reasoning_level=reasoning_level,
                 surface=surface,
                 field=field,
+                stored=stored,
             )
         elif has_legacy_openai_access():
             logger.debug("On legacy path....")
@@ -307,6 +321,7 @@ class FieldResolver:
         voice: str,
         surface: GenerationSurface,
         field: Optional[str] = None,
+        stored: Optional[StoredGeneration] = None,
         show_error_box: bool = True,
     ) -> Optional[bytes]:
         # The server strips HTML from TTS input itself, before it bills.
@@ -329,6 +344,7 @@ class FieldResolver:
             note_id=_server_note_id(note),
             surface=surface,
             field=field,
+            stored=stored,
         )
 
     async def get_image_response(
@@ -341,6 +357,7 @@ class FieldResolver:
         strip_html: bool,
         surface: GenerationSurface,
         field: Optional[str] = None,
+        stored: Optional[StoredGeneration] = None,
         show_error_box: bool = True,
     ) -> Optional[ImageResponse]:
         if not is_capacity_remaining():
@@ -360,6 +377,7 @@ class FieldResolver:
             note_id=_server_note_id(note),
             surface=surface,
             field=field,
+            stored=stored,
         )
 
 

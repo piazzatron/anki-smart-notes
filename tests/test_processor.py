@@ -72,6 +72,7 @@ class MockChatClient:
         note_id: int,
         surface: object,
         field: Any = None,
+        stored: Any = None,
         retry_count: int = 0,
         web_search: bool = False,
         reasoning_level: str = "off",
@@ -1652,6 +1653,52 @@ def test_generation_extra_keeps_the_source_older_servers_read(surface, source):
         "surface": surface,
         "field": "Back",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keeps_content", [False, True])
+async def test_deck_and_result_id_go_only_to_a_server_that_keeps_content(
+    monkeypatch, keeps_content
+):
+    import src.chat_provider
+    import src.generation_events
+
+    note = MockNote({"f1": "dog", "f2": ""}, note_type=NOTE_TYPE_NAME)
+    processor = setup_data(
+        monkeypatch=monkeypatch,
+        note=note,
+        prompts_map={"f2": "{{f1}}"},
+        options={},
+        allow_empty_fields=False,
+    )
+    # The real provider, down to the request body
+    monkeypatch.setattr(
+        processor.field_resolver, "chat_provider", src.chat_provider.ChatProvider()
+    )
+    bodies: list[dict[str, Any]] = []
+
+    async def post(args: dict[str, Any], **_: Any) -> Any:
+        bodies.append(args)
+        return MagicMock(json=AsyncMock(return_value={"messages": ["a pet"]}))
+
+    monkeypatch.setattr(src.chat_provider.api, "get_api_response", post)
+    monkeypatch.setattr(src.generation_events.flags, "content_store", keeps_content)
+    decks = MagicMock()
+    decks.name.return_value = "German::Food"
+    monkeypatch.setattr(
+        src.generation_events, "mw", MagicMock(col=MagicMock(decks=decks))
+    )
+
+    await processor.process_note(note, deck_id=1, surface="editor_edit")
+
+    (body,) = bodies
+    held = src.generation_events._generation_ids.get(note)
+    if keeps_content:
+        assert body["extra"]["deck"] == "German::Food"
+        assert held == {"f2": body["extra"]["generation_id"]}
+    else:
+        assert body["extra"].keys() == {"generation_source", "surface", "field"}
+        assert held is None
 
 
 def test_free_plan_batch_opens_upgrade_sheet_instead_of_generating(monkeypatch):

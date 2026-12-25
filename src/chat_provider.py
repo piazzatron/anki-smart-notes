@@ -23,7 +23,7 @@ from .api_client import api
 from .constants import CHAT_CLIENT_TIMEOUT_SEC
 from .logger import logger
 from .models import ChatModels, ChatProviders, ChatReasoningLevel, GenerationSurface
-from .models.providers import generation_extra
+from .models.providers import StoredGeneration, generation_extra
 
 
 class ChatProvider:
@@ -35,6 +35,7 @@ class ChatProvider:
         note_id: Optional[str],
         surface: GenerationSurface,
         field: Optional[str] = None,
+        stored: Optional[StoredGeneration] = None,
         web_search: bool = False,
         reasoning_level: ChatReasoningLevel = "off",
     ) -> str:
@@ -45,7 +46,7 @@ class ChatProvider:
             "web_search": web_search,
             "reasoning_level": reasoning_level,
         }
-        args["extra"] = generation_extra(surface, field)
+        args["extra"] = generation_extra(surface, field, stored)
 
         response = await api.get_api_response(
             path="chat",

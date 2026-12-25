@@ -554,6 +554,7 @@ class NoteProcessor:
                         node,
                         note,
                         surface,
+                        deck_id,
                         show_error_message_box=node.is_target,
                     )
                     for node in next_batch
@@ -726,6 +727,7 @@ class NoteProcessor:
         node: FieldNode,
         note: Note,
         surface: GenerationSurface,
+        deck_id: DeckId,
         show_error_message_box: bool,
     ) -> Optional[str]:
         if node.abort:
@@ -756,7 +758,7 @@ class NoteProcessor:
             return value
 
         new_value = await self.field_resolver.resolve(
-            node, note, surface, show_error_message_box
+            node, note, surface, deck_id, show_error_message_box
         )
         if new_value:
             node.did_update = True
