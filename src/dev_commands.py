@@ -111,7 +111,23 @@ def _visible_widgets() -> list[QWidget]:
 
 
 def list_widgets(payload: dict[str, Any]) -> dict[str, Any]:
-    return {"widgets": [_describe(w) for w in _visible_widgets()]}
+    """With `painted`, each also says whether it has drawn anything but its background."""
+    widgets = _visible_widgets()
+    if not payload.get("painted"):
+        return {"widgets": [_describe(w) for w in widgets]}
+    return {"widgets": [{**_describe(w), "painted": _painted(w)} for w in widgets]}
+
+
+def _painted(widget: QWidget) -> bool:
+    """Whether what's on screen is more than one flat color: a web window is its
+    background color until its page draws."""
+    image = widget.grab().toImage()
+    colors = {
+        image.pixel(x, y)
+        for x in range(0, image.width(), 4)
+        for y in range(0, image.height(), 4)
+    }
+    return len(colors) > 1
 
 
 def _matches(

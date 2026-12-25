@@ -280,7 +280,13 @@ class TutorTargetService:
         if handle is None or not mw or not mw.col:
             return
         if handle["mode"] == "review":
-            self.activate_reviewer(mw.col.get_card(CardId(handle["cardId"])))
+            try:
+                card = mw.col.get_card(CardId(handle["cardId"]))
+            except NotFoundError:
+                logger.info("Tutor target dropped: its card was deleted")
+                self._publish(None)
+                return
+            self.activate_reviewer(card)
             return
         binding = self._binding_for_buffer(handle["bufferId"])
         if binding is not None:
@@ -1188,7 +1194,9 @@ class TutorTargetService:
             None,
         )
 
-    def _review_target(self, card: Card, *, answer_shown: bool) -> TutorActiveTargetDto:
+    def _review_target(
+        self, card: Card, *, answer_shown: bool
+    ) -> TutorActiveTargetDto | None:
         return _build_target(
             TutorReviewTargetDto(mode="review", cardId=int(card.id)),
             card.note(),
@@ -1290,7 +1298,12 @@ def _build_target(
     *,
     card: Card | None,
     answer_shown: bool | None,
-) -> TutorActiveTargetDto:
+) -> TutorActiveTargetDto | None:
+    """The target for `note`, or None once its note type is deleted: the reviewer
+    or an open editor can still hold the note then."""
+    if note.note_type() is None:
+        logger.info("Tutor target dropped: its note type was deleted")
+        return None
     return dto.build_tutor_active_target(
         handle=handle,
         note=note,

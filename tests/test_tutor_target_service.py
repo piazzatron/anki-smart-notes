@@ -29,6 +29,7 @@ from unittest.mock import MagicMock
 import pytest
 from anki.cards import Card
 from anki.decks import DeckId
+from anki.errors import NotFoundError
 from aqt.editor import Editor, EditorMode
 
 from src.api_client import OutOfCreditsError
@@ -794,6 +795,46 @@ def test_the_main_window_keeps_an_open_browsers_card(
         assert target is not None and target["handle"]["mode"] == "edit"
     else:
         assert target is None
+
+
+@pytest.mark.parametrize("focused", ["browser", "reviewer", "docked tutor"])
+def test_a_note_type_deleted_under_the_target_clears_it(
+    monkeypatch: pytest.MonkeyPatch, focused: str
+) -> None:
+    from src.web import hook_adapters
+
+    note = TutorMockNote({"Front": "dog", "Back": "perro"}, note_id=42)
+    card = MockCard(id=1, did=7, note=note)
+    editor = FakeEditor(note, EditorMode.BROWSER)
+    review_window(monkeypatch, card)
+    window = cast(Any, target_module.mw)
+    service = TutorTargetService()
+    monkeypatch.setattr(hook_adapters, "tutor_target_service", service)
+    monkeypatch.setattr(
+        hook_adapters.app_windows,
+        "tutor_contains",
+        lambda _widget: focused == "docked tutor",
+    )
+    if focused == "browser":
+        window.state = "deckBrowser"
+        service.activate_editor(cast(Editor, editor))
+    else:
+        window.reviewer.card = card
+        service.activate_reviewer(cast(Card, card))
+    assert service.current_target_event["target"] is not None
+
+    # Its cards go with it, but the editor and the reviewer still hold theirs.
+    def no_such_card(_card_id: int) -> None:
+        raise NotFoundError("No such card", None, None, None)
+
+    monkeypatch.setattr(note, "note_type", lambda: None)
+    monkeypatch.setattr(window.col, "get_card", no_such_card)
+    focused_window = editor.parentWindow if focused == "browser" else window
+    hook_adapters.on_focus_changed(
+        None, cast(Any, SimpleNamespace(window=lambda: focused_window))
+    )
+
+    assert service.current_target_event["target"] is None
 
 
 @pytest.mark.asyncio
