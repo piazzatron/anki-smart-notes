@@ -337,6 +337,7 @@ def test_build_state_shape():
         note_types=[(NOTE_TYPE_ID, "Basic", ["Front", "Back"])],
         decks={DECK_ID: "Spanish::Verbs"},
         smart_fields=[_chat_smart_field()],
+        other_profile_smart_fields=None,
         account=account,
         auth_token="jwt-for-analytics",
         server_unreachable=False,
@@ -350,6 +351,7 @@ def test_build_state_shape():
         store={"anyKey": {"nested": [1, "two"]}},
         app_version="2.23.9",
         install_id="install-id",
+        anki_run="3f9a1c2b.1",
     )
 
     assert state["noteTypes"] == [
@@ -425,6 +427,7 @@ def test_build_state_excludes_smart_fields_with_missing_anki_references():
             replace(valid_field, id="missing-note-type", note_type_id=999),
             replace(valid_field, id="missing-deck", deck_id=999),
         ],
+        other_profile_smart_fields=None,
         account={"status": "UNAUTHENTICATED", "plan": None, "email": None},
         auth_token=None,
         server_unreachable=False,
@@ -438,6 +441,7 @@ def test_build_state_excludes_smart_fields_with_missing_anki_references():
         store={},
         app_version="2.23.9",
         install_id="install-id",
+        anki_run="3f9a1c2b.1",
     )
 
     assert [field["id"] for field in state["smartFields"]] == ["sf-1"]

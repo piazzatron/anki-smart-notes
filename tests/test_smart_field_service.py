@@ -964,6 +964,39 @@ def test_smart_fields_are_scoped_to_profile() -> None:
     assert second_fields[0].settings.prompt_text == "second profile"
 
 
+def test_offers_and_copies_the_other_profile_with_the_most_fitting_fields() -> None:
+    few = smart_field_service_for_profile("Few")
+    many = smart_field_service_for_profile("Many")
+    opened = smart_field_service_for_profile("Open")
+    few.create_smart_field(_chat_field("Back", "few"))
+    many.create_smart_field(_chat_field("Back", "many"))
+    many.create_smart_field(_chat_field("Extra", "many"))
+    many.create_smart_field(_chat_field("Notes", "another deck", deck_id=2))
+    collection = ({NOTE_TYPE_ID}, {1})
+
+    offer = opened.find_other_profile_smart_fields(*collection)
+    assert offer is not None
+    assert (offer.profile_name, offer.count) == ("Many", 2)
+
+    opened.copy_other_profile_smart_fields(*collection)
+
+    copied = opened.get_all_smart_fields()
+    assert {field.target_field_name for field in copied} == {"Back", "Extra"}
+    assert len(many.get_all_smart_fields()) == 3
+    # It has fields of its own now, so a second click can't copy them again.
+    assert opened.find_other_profile_smart_fields(*collection) is None
+
+
+def test_offers_nothing_when_no_other_profiles_fields_fit() -> None:
+    smart_field_service_for_profile("Other").create_smart_field(
+        _chat_field("Back", "other")
+    )
+    opened = smart_field_service_for_profile("Open")
+
+    assert opened.find_other_profile_smart_fields({999}, {1}) is None
+    assert opened.find_other_profile_smart_fields({NOTE_TYPE_ID}, {999}) is None
+
+
 def test_profile_scoping_applies_to_replacements_and_deletes() -> None:
     profile_1_service = smart_field_service_for_profile("Profile 1")
     profile_2_service = smart_field_service_for_profile("Profile 2")

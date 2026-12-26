@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import contextlib
 import logging
 import os
 import sys
@@ -26,12 +27,17 @@ from aqt import mw
 
 
 def setup_logger(append: bool = False) -> None:
-    """Attaches the stdout and smart-notes.log handlers. A fresh start truncates
-    the log; `append` keeps it, for reopening after a profile switch closed it."""
+    """Attaches the stdout and smart-notes.log handlers. A fresh start begins a new
+    log beside the previous run's; `append` goes on with the current one, for
+    reopening after a profile switch closed it."""
     if not mw:
         return
 
-    formatter = logging.Formatter("%(name)s/%(filename)s: [%(levelname)s] %(message)s")
+    # With the UTC offset, so a user's log lines up with the server's.
+    formatter = logging.Formatter(
+        "%(asctime)s %(name)s/%(filename)s: [%(levelname)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S%z",
+    )
     stream_handler = logging.StreamHandler(sys.stdout)
     stream_handler.setFormatter(formatter)
 
@@ -62,9 +68,9 @@ def setup_logger(append: bool = False) -> None:
             # 7548235574 - something do with a shared Anki folder.
             log_path = log_file_path()
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            file_handler = logging.FileHandler(
-                log_path, mode="a" if append else "w", encoding="utf-8"
-            )
+            if not append:
+                _keep_previous_log(log_path)
+            file_handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
         except OSError as exc:
             logger.warning(
                 "Could not open Smart Notes log file; "
@@ -89,6 +95,15 @@ def log_file_path() -> Path:
     # delete part way and leaves a broken install, so the log lives elsewhere.
     module = __name__.split(".", maxsplit=1)[0]
     return Path(mw.pm.base) / "logs" / "addons" / module / "smart-notes.log"  # type: ignore
+
+
+def _keep_previous_log(log_path: Path) -> None:
+    """Sets the last run's log aside as smart-notes.previous.log: restarting Anki is
+    the first thing people try, and it would erase the log of the problem."""
+    # Another Anki holding the file open fails this on Windows; the log then goes on
+    # in the same file.
+    with contextlib.suppress(OSError):
+        log_path.replace(log_path.with_suffix(".previous.log"))
 
 
 def cleanup_logger() -> None:

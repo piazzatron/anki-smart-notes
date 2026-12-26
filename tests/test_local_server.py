@@ -293,13 +293,18 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
         MagicMock(return_value=fake_smart_fields),
     )
     monkeypatch.setattr(
+        src.local_server.smart_field_service,
+        "find_other_profile_smart_fields",
+        MagicMock(return_value=None),
+    )
+    monkeypatch.setattr(
         src.local_server,
         "get_note_types_with_fields",
         MagicMock(return_value=fake_note_types),
     )
     monkeypatch.setattr(
         src.local_server,
-        "deck_id_to_name_map",
+        "smart_field_decks",
         MagicMock(return_value=fake_decks),
     )
     monkeypatch.setattr(
@@ -347,6 +352,7 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
             note_types=fake_note_types,
             decks=fake_decks,
             smart_fields=fake_smart_fields,
+            other_profile_smart_fields=None,
             account=fake_account,
             auth_token="jwt-from-plugin-config",
             server_unreachable=False,
@@ -360,6 +366,7 @@ async def test_events_sends_state_on_connect_then_forwards_events(monkeypatch):
             store={"tipSeen": True},
             app_version="2.23.9",
             install_id="test-install-id",
+            anki_run=src.local_server.api.anki_run,
         )
 
         # A tutor that connects mid-review learns which card is showing.

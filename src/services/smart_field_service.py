@@ -28,6 +28,9 @@ and republishes state after each write.
 
 import re
 import sqlite3
+from collections import Counter
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional, Union, cast
 from uuid import uuid4
@@ -90,6 +93,34 @@ SMART_FIELD_CYCLE_ERROR = (
 )
 
 
+@dataclass(frozen=True)
+class SmartFieldScope:
+    """The profile key, note type and deck a Smart Field is saved under."""
+
+    profile_key: str
+    note_type_id: int
+    deck_id: DeckId
+
+
+def fits_collection(
+    smart_field: Union[SmartField, SmartFieldScope],
+    note_type_ids: AbstractSet[int],
+    deck_ids: AbstractSet[DeckId],
+) -> bool:
+    """Whether the collection has the Smart Field's note type and deck. The window
+    shows only the ones that fit."""
+    return smart_field.note_type_id in note_type_ids and smart_field.deck_id in deck_ids
+
+
+@dataclass(frozen=True)
+class OtherProfileSmartFields:
+    """Another profile's Smart Fields that fit the open collection, by the name
+    they're stored under. Anki may no longer have a profile by that name."""
+
+    profile_name: str
+    count: int
+
+
 class SmartFieldService:
     """Persists runtime Smart Field rules and global generation defaults.
 
@@ -99,7 +130,7 @@ class SmartFieldService:
     """
 
     def __init__(self, get_profile_name: Optional[Callable[[], str]] = None) -> None:
-        self._get_profile_name = get_profile_name or utils.get_current_profile_name
+        self._get_profile_name = get_profile_name or utils.get_current_profile_key
 
     def get_chat_defaults(self) -> ChatGenerationSettings:
         with open_database() as conn:
@@ -400,6 +431,59 @@ class SmartFieldService:
             for smart_field in deduped_fields.values():
                 self._insert_smart_field(conn, smart_field, profile_name)
 
+    def get_every_profiles_scopes(self) -> list[SmartFieldScope]:
+        """Each Smart Field in the database, whichever profile it's saved under."""
+        with open_database() as conn:
+            return [
+                SmartFieldScope(*row)
+                for row in conn.execute(
+                    "SELECT profile_name, note_type_id, deck_id FROM smart_fields "
+                    "ORDER BY profile_name"
+                )
+            ]
+
+    def find_other_profile_smart_fields(
+        self, note_type_ids: AbstractSet[int], deck_ids: AbstractSet[DeckId]
+    ) -> Optional[OtherProfileSmartFields]:
+        """The other profile with the most Smart Fields whose note type and deck are
+        both in the given ones, or None when there is none or the open profile has
+        such fields itself."""
+        fitting = Counter(
+            scope.profile_key
+            for scope in self.get_every_profiles_scopes()
+            if fits_collection(scope, note_type_ids, deck_ids)
+        )
+        if not fitting or self._get_profile_name() in fitting:
+            return None
+
+        profile_name, count = fitting.most_common(1)[0]
+        return OtherProfileSmartFields(profile_name=profile_name, count=count)
+
+    @republish_state
+    def copy_other_profile_smart_fields(
+        self, note_type_ids: AbstractSet[int], deck_ids: AbstractSet[DeckId]
+    ) -> None:
+        """Copies the Smart Fields `find_other_profile_smart_fields` finds to the
+        open profile, all or none. The other profile keeps its own."""
+        other = self.find_other_profile_smart_fields(note_type_ids, deck_ids)
+        if other is None:
+            logger.info("Smart fields DB: no other profile's fields to copy any more")
+            return
+
+        source = SmartFieldService(get_profile_name=lambda: other.profile_name)
+        smart_fields = [
+            smart_field
+            for smart_field in source.get_all_smart_fields()
+            if fits_collection(smart_field, note_type_ids, deck_ids)
+        ]
+        profile_name = self._get_profile_name()
+        with open_database() as conn:
+            for smart_field in smart_fields:
+                self._insert_smart_field(conn, smart_field, profile_name)
+        logger.info(
+            f"Smart fields DB: copied {len(smart_fields)} field(s) from another profile"
+        )
+
     @republish_state
     def rename_field(self, note_type_id: int, old_name: str, new_name: str) -> int:
         """Follows a field of a note type to its new name, in every deck's
@@ -671,7 +755,7 @@ class SmartFieldService:
     def _insert_smart_field(
         self,
         conn: sqlite3.Connection,
-        smart_field: SmartFieldCreate,
+        smart_field: Union[SmartField, SmartFieldCreate],
         profile_name: str,
     ) -> str:
         smart_field_id = str(uuid4())

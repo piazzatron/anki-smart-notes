@@ -52,7 +52,7 @@ class TutorInstructionsService:
     """The open profile's teaching instructions for the tutor."""
 
     def __init__(self, get_profile_name: Callable[[], str] | None = None) -> None:
-        self._get_profile_name = get_profile_name or utils.get_current_profile_name
+        self._get_profile_name = get_profile_name or utils.get_current_profile_key
 
     def get_tutor_instructions(self) -> TutorInstructions:
         with open_database() as conn:

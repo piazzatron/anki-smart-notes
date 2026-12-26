@@ -99,7 +99,9 @@ async def test_api_requests_include_plugin_version(
     }
     monkeypatch.setattr(api_client, "_place_headers", lambda: place)
 
-    await api_client.APIClient().get_api_response(
+    client = api_client.APIClient()
+
+    await client.get_api_response(
         "events", {"event": "test_event"}, allow_signed_out=True
     )
 
@@ -111,6 +113,7 @@ async def test_api_requests_include_plugin_version(
         "x-sn-install-id": "test-install-id",
         "x-sn-plugin-version": "1.2.3",
         "x-sn-source": "anki-plugin",
+        "x-sn-anki-run": client.anki_run,
         **place,
     }
     assert fake_session.calls[0]["json"] == {"event": "test_event"}

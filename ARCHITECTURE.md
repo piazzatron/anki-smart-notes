@@ -19,7 +19,8 @@ Smart Notes is a fully typed Python 3 Anki add-on with a React web UI. The add-o
 ## State, persistence and configuration
 
 - **`src/services/`**: `smart_field_service.py` (Smart Fields and generation defaults, in SQLite), `settings_service.py`, `prompt_test_service.py` and `auth_service.py`.
-- **`src/database/`**: the SQLite connection and migrations. The header of `migrations.py` explains their order.
+- **`src/database/`**: the SQLite connection and migrations. The header of `migrations.py` explains their order. Per-profile rows go by the profile's key (`get_current_profile_key` in `src/utils/`), which stays the same when the user renames the profile.
+- **`src/profile_report.py`**: at each profile open, counts the database's Smart Fields that are shown and why the rest aren't, for the log and the `profile_opened` event. Look there first when a user's Smart Fields disappeared.
 - **`src/models/`**: provider and model types (`providers.py`) and Smart Field types (`smart_fields.py`).
 - **`src/app_state.py`** (`AppStateManager`): account and subscription state, and the pure access checks built on it. **`src/generation_access.py`** opens the web app when generation is blocked.
 - **`src/config.py`**: the add-on config (`config.json`). **`src/constants.py`**: limits and other static values.

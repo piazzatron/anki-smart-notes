@@ -38,7 +38,7 @@ def sqlite_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def open_profile(monkeypatch: pytest.MonkeyPatch, profile_name: str) -> None:
-    monkeypatch.setattr(src.utils, "get_current_profile_name", lambda: profile_name)
+    monkeypatch.setattr(src.utils, "get_current_profile_key", lambda: profile_name)
 
 
 def test_values_come_back_as_they_were_stored() -> None:

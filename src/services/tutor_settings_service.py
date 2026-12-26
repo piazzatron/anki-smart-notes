@@ -60,7 +60,7 @@ class TutorSettingsService:
     """Tutor settings for the open profile, defaulting until one is set."""
 
     def __init__(self, get_profile_name: Callable[[], str] | None = None) -> None:
-        self._get_profile_name = get_profile_name or utils.get_current_profile_name
+        self._get_profile_name = get_profile_name or utils.get_current_profile_key
 
     def get_tutor_settings(self) -> TutorSettings:
         with open_database() as conn:

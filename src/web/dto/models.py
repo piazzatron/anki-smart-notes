@@ -165,8 +165,16 @@ class AccountDto(TypedDict):
     authToken: str | None
 
 
+class OtherProfileSmartFieldsDto(TypedDict):
+    profile: str
+    count: int
+
+
 class StateDto(TypedDict):
     smartFields: list[SmartFieldDto]
+    # What the empty Smart Fields screen offers to copy: another profile's fields
+    # that fit this collection. None once there are fields.
+    otherProfileSmartFields: OtherProfileSmartFieldsDto | None
     noteTypes: list[NoteTypeDto]
     decks: list[DeckDto]
     globalDeckId: DeckId
@@ -177,6 +185,9 @@ class StateDto(TypedDict):
     settings: SettingsDto
     appVersion: str
     installId: str
+    # This run of Anki and how many profiles it has opened, for the web app's own
+    # requests to the server (`APIClient.anki_run`).
+    ankiRun: str
     defaults: GenerationDefaultsDto
     tutorPrompts: list[TutorPromptDto]
     tutorSettings: TutorSettingsDto

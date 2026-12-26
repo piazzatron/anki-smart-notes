@@ -28,10 +28,11 @@ import src.app_state as _  # noqa: E402, F401
 
 
 @pytest.fixture(autouse=True)
-def current_profile_name(monkeypatch: pytest.MonkeyPatch) -> None:
+def current_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     import src.utils
 
     monkeypatch.setattr(src.utils, "get_current_profile_name", lambda: "__test__")
+    monkeypatch.setattr(src.utils, "get_current_profile_key", lambda: "__test__")
 
 
 @pytest.fixture(autouse=True)

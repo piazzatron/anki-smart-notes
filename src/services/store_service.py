@@ -64,7 +64,7 @@ def get_store() -> dict[str, Any]:
     with open_database() as conn:
         rows = conn.execute(
             "SELECT key, value FROM store WHERE profile_name = ?",
-            (utils.get_current_profile_name(),),
+            (utils.get_current_profile_key(),),
         ).fetchall()
     return {row["key"]: json.loads(row["value"]) for row in rows}
 
@@ -73,7 +73,7 @@ def get_store() -> dict[str, Any]:
 def set_values(values: dict[str, Any]) -> None:
     """Stores each key's value for the open profile, all or none. A value of
     None removes its key."""
-    profile_name = utils.get_current_profile_name()
+    profile_name = utils.get_current_profile_key()
     with open_database() as conn:
         for key, value in values.items():
             if value is None:

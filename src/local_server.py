@@ -51,7 +51,7 @@ from .api_client import (
 from .app_state import app_state
 from .config import config, get_install_id
 from .constants import SITE_URL_DEV, WEB_APP_DEV_URL
-from .decks import deck_id_to_name_map
+from .decks import deck_id_to_name_map, smart_field_decks
 from .event_bus import (
     ActiveTargetChanged,
     BrowserSelectionChanged,
@@ -735,11 +735,16 @@ class LocalServer:
     async def _send_state(self, response: web.StreamResponse) -> None:
         def build() -> dto.StateDto:
             smart_fields = smart_field_service.get_all_smart_fields()
+            note_types = get_note_types_with_fields()
+            decks = smart_field_decks()
             return dto.build_state(
                 defaults=smart_field_service.get_generation_defaults(),
-                note_types=get_note_types_with_fields(),
-                decks=deck_id_to_name_map(),
+                note_types=note_types,
+                decks=decks,
                 smart_fields=smart_fields,
+                other_profile_smart_fields=smart_field_service.find_other_profile_smart_fields(
+                    {note_type_id for note_type_id, _, _ in note_types}, set(decks)
+                ),
                 account=app_state.state,
                 auth_token=config.auth_token,
                 server_unreachable=app_state.server_unreachable,
@@ -753,6 +758,7 @@ class LocalServer:
                 store=store_service.get_store(),
                 app_version=get_version(),
                 install_id=get_install_id(),
+                anki_run=api.anki_run,
             )
 
         # Gather one coherent domain snapshot on Anki's main thread; the
@@ -929,6 +935,14 @@ def _run_update_smart_field(payload: dict[str, Any]) -> None:
 
 def _run_delete_smart_field(payload: dict[str, Any]) -> None:
     smart_field_service.delete_smart_field(dto.parse_smart_field_id(payload))
+    tutor_target_service.refresh()
+
+
+def _run_copy_other_profile_smart_fields(_: dict[str, Any]) -> None:
+    smart_field_service.copy_other_profile_smart_fields(
+        {note_type_id for note_type_id, _, _ in get_note_types_with_fields()},
+        set(smart_field_decks()),
+    )
     tutor_target_service.refresh()
 
 
@@ -1404,6 +1418,7 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "smartFields.create": _run_create_smart_field,
     "smartFields.update": _run_update_smart_field,
     "smartFields.delete": _run_delete_smart_field,
+    "smartFields.copyFromOtherProfile": _run_copy_other_profile_smart_fields,
     "defaults.save": _run_save_defaults,
     "defaults.chat.save": _run_save_chat_defaults,
     "defaults.image.save": _run_save_image_defaults,

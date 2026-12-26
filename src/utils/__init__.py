@@ -56,6 +56,24 @@ def get_current_profile_name() -> str:
     return str(mw.pm.name)
 
 
+# In Anki's per-profile settings (`mw.pm.profile`), which a rename leaves alone.
+PROFILE_KEY_SETTING = "smartNotesProfileKey"
+
+
+def get_current_profile_key() -> str:
+    """The `profile_name` the open profile's rows are stored under: the name it had
+    when Smart Notes first opened it. Anki has no hook for a rename, so a key that
+    stays put is what keeps a renamed profile's rows its own."""
+    name = get_current_profile_name()
+    return str(mw.pm.profile.get(PROFILE_KEY_SETTING, name))  # type: ignore[union-attr]
+
+
+def keep_current_profile_key() -> None:
+    """Sets the open profile's key the first time Smart Notes opens it."""
+    if mw and mw.pm.profile is not None:
+        mw.pm.profile.setdefault(PROFILE_KEY_SETTING, get_current_profile_name())
+
+
 USES_BEFORE_RATE_DIALOG = 20
 # Generations before the window-wide review banner offers the free month.
 GENERATIONS_BEFORE_REVIEW_OFFER = 1

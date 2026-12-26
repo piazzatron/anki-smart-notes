@@ -18,6 +18,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import asyncio
+import secrets
 import time
 from typing import Any, Literal, Optional
 
@@ -121,6 +122,15 @@ class APIClient:
     # The open Smart Notes window's Amplitude session ID, sent with every request
     # while the window is open so the events they cause land in its session.
     amplitude_session_id: Optional[int] = None
+    # How many profiles this run of Anki has opened.
+    profile_opens = 0
+    _run_id = secrets.token_hex(4)
+
+    @property
+    def anki_run(self) -> str:
+        """Names this run of Anki and counts its profile opens (`3f9a1c2b.2`), so
+        a restart or a profile switch shows between two requests."""
+        return f"{self._run_id}.{self.profile_opens}"
 
     async def get_api_response(
         self,
@@ -151,6 +161,7 @@ class APIClient:
             "x-sn-install-id": get_install_id(),
             "x-sn-plugin-version": get_version(),
             "x-sn-source": "anki-plugin",
+            "x-sn-anki-run": self.anki_run,
         }
         if web_loader.serving_build is not None:
             headers["x-sn-web-version"] = str(web_loader.serving_build)

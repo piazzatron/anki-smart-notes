@@ -35,7 +35,7 @@ def _ensure_row(conn: sqlite3.Connection, profile_name: str) -> None:
 
 def get_times_used() -> int:
     """How many generations the user has started in this profile."""
-    profile_name = utils.get_current_profile_name()
+    profile_name = utils.get_current_profile_key()
     with open_database() as conn:
         _ensure_row(conn, profile_name)
         row = conn.execute(
@@ -47,7 +47,7 @@ def get_times_used() -> int:
 
 def bump_times_used() -> int:
     """Counts one generation in this profile and returns the new count."""
-    profile_name = utils.get_current_profile_name()
+    profile_name = utils.get_current_profile_key()
     with open_database() as conn:
         _ensure_row(conn, profile_name)
         # One transaction: SQLite holds the write lock from the UPDATE to the commit.
@@ -64,7 +64,7 @@ def bump_times_used() -> int:
 
 def set_times_used(count: int) -> None:
     """Sets this profile's count, for dev tooling."""
-    profile_name = utils.get_current_profile_name()
+    profile_name = utils.get_current_profile_key()
     with open_database() as conn:
         conn.execute(
             "INSERT INTO usage_counts (profile_name, times_used) VALUES (?, ?) "

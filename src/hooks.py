@@ -40,12 +40,13 @@ from yoyo.exceptions import LockTimeout
 
 from . import addon_files
 from .add_time_evaluator import AddTimeEvaluator
+from .api_client import api
 from .app_state import app_state
 from .batch_check import forget_waiting_batch
 from .config import config, get_install_id
 from .constants import ALREADY_RUNNING_MESSAGE
 from .database.migrations import run_migrations
-from .decks import deck_id_to_name_map
+from .decks import clear_deck_cache, deck_id_to_name_map
 from .event_bus import event_bus
 from .feature_flags import refresh_feature_flags
 from .generation_access import ensure_generation_available, watch_trial_end
@@ -62,6 +63,7 @@ from .local_server import (
 )
 from .logger import cleanup_logger, logger, setup_logger
 from .note_proccessor import BatchResult, NoteProcessor
+from .profile_report import report_profile_opened
 from .review_time_evaluator import ReviewTimeEvaluator
 from .sentry import sentry, with_sentry
 from .services import store_service
@@ -98,7 +100,7 @@ from .ui.generate_affordances import (
 from .ui.i18n import native_action_text
 from .ui.tutor_toolbar_link import install_tutor_toolbar_link
 from .ui.ui_utils import show_message_box
-from .utils import get_version
+from .utils import get_version, keep_current_profile_key
 from .utils.notes_utils import get_field_from_index, is_ai_field
 from .web.hook_adapters import setup_web_hooks
 from .web_app import open_window
@@ -608,10 +610,16 @@ def on_profile_did_open(processor: NoteProcessor) -> None:
     # profile shares the one log, and appending keeps the lines from before
     # the switch.
     setup_logger(append=True)
+    api.profile_opens += 1
+    keep_current_profile_key()
     # Profile cleanup stops background generation, so a profile switch needs
     # it started again.
     _start_background_generation(processor)
     ensure_local_server_started()
+    # Not now: Anki may be about to sync, which holds the collection until it's done,
+    # and at startup the database isn't migrated yet. This waits for both.
+    if mw:
+        mw.progress.single_shot(0, report_profile_opened)
 
 
 def _start_background_generation(processor: NoteProcessor) -> None:
@@ -702,6 +710,7 @@ def add_deck_option(
 @with_sentry
 def cleanup() -> None:
     event_bus.clear_retained()
+    clear_deck_cache()
     # The journal is in memory and must not carry one profile's chats into the next.
     tutor_journal.clear()
     # Remembered for the next start, which opens the tutor again only if it

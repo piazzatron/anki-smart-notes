@@ -34,6 +34,7 @@ from ...models.smart_fields import (
 )
 from ...prompt_fields import get_prompt_fields
 from ...prompt_helpers import html_to_text
+from ...services.smart_field_service import fits_collection
 from ...services.tutor_instructions_service import (
     tutor_instructions_service,
 )
@@ -61,6 +62,7 @@ from .models import (
     NoteTypeDto,
     NoteTypeInstructionsDto,
     NoteTypesDescribeResultDto,
+    OtherProfileSmartFieldsDto,
     SettingsDto,
     SmartFieldDto,
     StateDto,
@@ -84,6 +86,7 @@ if TYPE_CHECKING:
     from ...app_state import AppState
     from ...feature_flags import FeatureFlags
     from ...services.notes_service import NoteSearchResult, NoteTypeDescription
+    from ...services.smart_field_service import OtherProfileSmartFields
 
 
 def build_state(
@@ -92,6 +95,7 @@ def build_state(
     note_types: list[tuple[int, str, list[str]]],
     decks: dict[DeckId, str],
     smart_fields: list[SmartField],
+    other_profile_smart_fields: OtherProfileSmartFields | None,
     account: AppState,
     auth_token: str | None,
     server_unreachable: bool,
@@ -105,6 +109,7 @@ def build_state(
     store: dict[str, Any],
     app_version: str,
     install_id: str,
+    anki_run: str,
 ) -> StateDto:
     """The full `state` event payload. Whole-state push: every state event
     carries everything, so consumers replace their model wholesale."""
@@ -115,8 +120,14 @@ def build_state(
         smartFields=[
             _smart_field_dto(field)
             for field in smart_fields
-            if field.note_type_id in note_type_ids and field.deck_id in deck_ids
+            if fits_collection(field, note_type_ids, deck_ids)
         ],
+        otherProfileSmartFields=OtherProfileSmartFieldsDto(
+            profile=other_profile_smart_fields.profile_name,
+            count=other_profile_smart_fields.count,
+        )
+        if other_profile_smart_fields
+        else None,
         # Note types and decks let the UI render names for the IDs that smart
         # fields and selection events carry (and feed authoring pickers).
         noteTypes=[
@@ -144,6 +155,7 @@ def build_state(
         settings=settings,
         appVersion=app_version,
         installId=install_id,
+        ankiRun=anki_run,
         defaults=build_generation_defaults(defaults),
         tutorPrompts=tutor_prompts,
         tutorSettings=tutor_settings,
