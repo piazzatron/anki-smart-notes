@@ -85,7 +85,7 @@ If you find a bug, email <a href="mailto:support@smart-notes.xyz">support@smart-
 
 ### Changelog
 
-Every release is listed in the <a href="https://github.com/piazzatron/anki-smart-notes/blob/main/changelog.md">changelog</a>.
+Every update is listed in the <a href="https://smart-notes.xyz/changelog">changelog</a>.
 
 ### Privacy
 

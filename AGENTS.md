@@ -14,7 +14,9 @@ Read @README.md and @ARCHITECTURE.md before working here: they cover what the ad
 - Every new file starts with the GPL license header: copy lines 1–18 of [`__init__.py`](__init__.py).
 
 # The store
-- The `store` table (`src/services/store_service.py`) belongs to the web UI: the add-on keeps each key's JSON value and returns it in state. Never read a key, validate a value or add a default for one in Python. A value Python needs to act on is a typed setting instead.
+- A one-time flag, a dismissal, a "seen" marker or any other state the add-on keeps for itself goes in the `store` table (`src/services/store_service.py`), per profile, not in `config.json`: declare a typed `StoreKey` there with its fallback and use `get_value` / `set_value`. Config is only for settings, and nobody edits it by hand, so no new key goes there.
+- The web app writes the same store (`web/src/services/stored.ts`). A key both sides use is declared in both, with the same name and fallback. Never rename a key or change its shape: a new meaning gets a new key, and a missing key means the fallback.
+- What has to work before a profile is open, or the same in every profile, can't go in the store.
 
 # Windows
 - Web windows open through `web_app.open_window(surface, params)` and close through `app_windows`. The web build says which surfaces have a window and how each is shaped (`catalog/windows.json`): don't add a size, a title, a per-window open or close function, or a per-window command or event here.

@@ -1,7 +1,6 @@
 # Creating a new version
 
-- Update changelog.md
-- Copy changelog into readme
+- Publish the release's What's New announcement (`web/src/catalog/changelog.json`)
 - Increment version in manifest.json
 - Update docs as necessary
 - Zip it, test it

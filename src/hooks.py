@@ -64,13 +64,11 @@ from .logger import cleanup_logger, logger, setup_logger
 from .note_proccessor import BatchResult, NoteProcessor
 from .review_time_evaluator import ReviewTimeEvaluator
 from .sentry import sentry, with_sentry
+from .services import store_service
 from .services.tutor_journal import tutor_journal
 from .tasks import run_async_in_background
 from .telemetry import track_click, track_event
 from .ui import app_windows
-from .ui.changelog import (
-    is_new_major_or_minor_version,
-)
 from .ui.field_menu import FieldMenu
 from .ui.generate_affordances import (
     EDITOR_CHANGED_COMMAND,
@@ -104,7 +102,7 @@ from .utils import get_version
 from .utils.notes_utils import get_field_from_index, is_ai_field
 from .web.hook_adapters import setup_web_hooks
 from .web_app import open_window
-from .web_catalog import load_web_catalog
+from .web_catalog import load_web_catalog, newest_announcement
 from .web_loader import web_loader
 
 _review_time_evaluator: Optional[ReviewTimeEvaluator] = None
@@ -450,6 +448,7 @@ def _stamp_version_and_show_first_load_window() -> None:
             config.did_see_tutor_intro = True
             open_window("tutor")
             open_window()
+            web_loader.when_ready(_mark_announcements_seen)
             return
 
         # After an update, these wait for the web build made for this version,
@@ -458,6 +457,7 @@ def _stamp_version_and_show_first_load_window() -> None:
 
             def open_intro() -> None:
                 config.did_see_tutor_intro = True
+                _mark_announcements_seen()
                 # The tutor opens docked first, so the intro over it can point
                 # at it. The intro is its own window, so closing it leaves
                 # just the tutor, not the main window.
@@ -467,15 +467,30 @@ def _stamp_version_and_show_first_load_window() -> None:
             web_loader.when_ready(open_intro)
             return
 
-        if is_new_major_or_minor_version(current_version, prior_version):
-            config.changelog_since = prior_version
-            web_loader.when_ready(lambda: open_window("whatsNew"))
+        # On every start, not only after an update: a web build can bring an
+        # announcement too.
+        web_loader.when_ready(_show_whats_new)
     except PermissionError as e:
         # The add-on folder isn't writable for this OS user (e.g. a shared Anki
         # folder owned by another account), so Anki can't save our config.
         logger.warning(f"Couldn't save the last seen version: {e}")
     except Exception as e:
         logger.error(f"Error checking for updates: {e}")
+
+
+def _mark_announcements_seen() -> None:
+    store_service.set_value(store_service.SEEN_ANNOUNCEMENT, newest_announcement())
+
+
+def _show_whats_new() -> None:
+    """Opens What's New when the ready build has an announcement newer than the
+    last one this profile saw, telling it which that was (`since`)."""
+    newest = newest_announcement()
+    seen = store_service.get_value(store_service.SEEN_ANNOUNCEMENT)
+    if newest is None or newest == seen:
+        return
+    store_service.set_value(store_service.SEEN_ANNOUNCEMENT, newest)
+    open_window("whatsNew", {"since": seen})
 
 
 @_with_processor  # type: ignore

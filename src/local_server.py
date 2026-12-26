@@ -102,7 +102,6 @@ from .services.usage_service import get_times_used
 from .telemetry import track_event
 from .ui import app_windows
 from .ui.browser_session import start_browser_session
-from .ui.changelog import build_whats_new
 from .ui.ui_utils import open_anki_browser, open_browser_on_field
 from .ui.web_app_dialog import WebAppDialog
 from .utils import get_version
@@ -1357,10 +1356,6 @@ async def _run_tutor_generate_media(payload: dict[str, Any]) -> dict[str, str]:
     return {"file": await generate_media(request)}
 
 
-def _run_get_whats_new(_: dict[str, Any]) -> dict[str, Any]:
-    return build_whats_new()
-
-
 def _run_copy_text(payload: dict[str, Any]) -> None:
     # Qt's clipboard rather than the page's: the webview may not allow it.
     clipboard = QApplication.clipboard()
@@ -1445,7 +1440,6 @@ COMMAND_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "tutor.setDocked": _run_set_tutor_docked,
     "tutor.setInToolbar": _run_set_tutor_in_toolbar,
     "ui.copyText": _run_copy_text,
-    "changelog.get": _run_get_whats_new,
     "tutor.generateMedia": _run_tutor_generate_media,
     "tutor.getField": _run_tutor_get_field,
     "tutor.updateField": _run_tutor_update_field,

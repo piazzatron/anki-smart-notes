@@ -35,7 +35,7 @@ from src.models.smart_fields import (
 )
 from src.services.smart_field_service import SmartFieldService
 from src.subscription_provider import VoiceRule
-from src.web_catalog import load_web_catalog, plan_voice
+from src.web_catalog import load_web_catalog, newest_announcement, plan_voice
 
 
 def _google(voice_id: str, model: str = "standard") -> dict[str, str]:
@@ -165,6 +165,25 @@ def test_plan_voice_skips_disallowed_voices_before_any_build(tmp_path: Path) -> 
     rules = cast(list[VoiceRule], FREE_PLAN_VOICES)
     assert plan_voice(paid, rules) is None
     assert plan_voice(free, rules) == free
+
+
+def test_newest_announcement_skips_drafts(tmp_path: Path) -> None:
+    load_web_catalog(
+        _write_catalog(
+            tmp_path / "catalog",
+            {
+                "changelog.json": [
+                    {"id": "next", "draft": True},
+                    {"id": "latest"},
+                    {"id": "older"},
+                ]
+            },
+        )
+    )
+    assert newest_announcement() == "latest"
+
+    load_web_catalog(None)
+    assert newest_announcement() is None
 
 
 @pytest.fixture

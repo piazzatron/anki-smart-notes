@@ -15,7 +15,7 @@ Enhance your cards automatically in the background, generate individual fields b
 - **Text-to-speech:** 1,000+ voices in 80+ languages from ElevenLabs, Google, Azure, OpenAI and VOICEVOX.
 - **Works with** Anki 2.1.50 and later (Qt6 builds), including the latest Anki release, on Windows, macOS and Linux.
 
-Smart Notes is actively maintained and kept up to date with the latest AI models and Anki releases: see [changelog.md](changelog.md) for every release.
+Smart Notes is actively maintained and kept up to date with the latest AI models and Anki releases: see the [changelog](https://smart-notes.xyz/changelog) for every update.
 
 ## Support
 

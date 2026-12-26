@@ -31,6 +31,23 @@ from src.note_proccessor import BatchResult, NoteProcessor
 
 
 @pytest.fixture(autouse=True)
+def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The open profile's store, in memory."""
+    values: dict[str, Any] = {}
+    monkeypatch.setattr(
+        hooks.store_service,
+        "get_value",
+        lambda key: values.get(key.name, key.fallback),
+    )
+    monkeypatch.setattr(
+        hooks.store_service,
+        "set_value",
+        lambda key, value: values.update({key.name: value}),
+    )
+    return values
+
+
+@pytest.fixture(autouse=True)
 def tutor_config(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """The profile cleanup remembers whether the tutor was open, in a config
     these tests don't have Anki for."""
@@ -397,6 +414,40 @@ def test_an_upgrade_shows_the_tutor_intro_once_the_new_build_is_ready(
     # the main window.
     assert opened == ["tutor", "tutorIntro"]
     assert tutor_config.did_see_tutor_intro is True
+
+
+@pytest.mark.parametrize(
+    ("seen", "opened_since"),
+    [(None, [None]), ("older", ["older"]), ("newest", [])],
+)
+def test_a_start_opens_whats_new_for_an_announcement_the_profile_hasnt_seen(
+    monkeypatch: pytest.MonkeyPatch,
+    tutor_config: SimpleNamespace,
+    store: dict[str, Any],
+    seen: Optional[str],
+    opened_since: list[Optional[str]],
+) -> None:
+    tutor_config.last_seen_version = "2.31.0"
+    tutor_config.did_see_tutor_intro = True
+    store["seenAnnouncement"] = seen
+    waiting: list[Any] = []
+    opened: list[tuple[str, Any]] = []
+    monkeypatch.setattr(hooks, "get_version", lambda: "2.31.0")
+    monkeypatch.setattr(hooks, "mw", MagicMock())
+    monkeypatch.setattr(hooks.web_loader, "when_ready", waiting.append)
+    monkeypatch.setattr(
+        hooks, "open_window", lambda surface, params: opened.append((surface, params))
+    )
+    monkeypatch.setattr(hooks, "newest_announcement", lambda: "newest")
+
+    vars(hooks)["_stamp_version_and_show_first_load_window"]()
+    # Not before the build is ready: its changelog.json is what's read.
+    assert opened == []
+
+    (show,) = waiting
+    show()
+    assert opened == [("whatsNew", {"since": since}) for since in opened_since]
+    assert store == {"seenAnnouncement": "newest"}
 
 
 @pytest.mark.parametrize("was_open", [True, False])

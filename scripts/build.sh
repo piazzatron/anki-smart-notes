@@ -33,7 +33,6 @@ build () {
   # it may be sitting here.
   rm -rf dist/src/web/static
   cp LICENSE dist/
-  cp changelog.md dist/
   # Anki preserves this directory across add-on upgrades, so the package should
   # include the directory scaffold. Copy only committed scaffold files here:
   # local SQLite DBs and migration backups in user_files/ are runtime data.
@@ -400,7 +399,6 @@ version () {
 
   # Commit the changes
   git add manifest.json
-  git add changelog.md
   git commit -m "v$VERSION"
 }
 

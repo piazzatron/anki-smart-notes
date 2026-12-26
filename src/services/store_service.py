@@ -20,19 +20,47 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 from __future__ import annotations
 
 import json
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Generic, TypeVar
 
 from .. import utils
 from ..database.connection import open_database
 from ..event_bus import republish_state
 
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class StoreKey(Generic[T]):
+    """A store key the add-on reads or writes, with the value a missing one
+    stands for. Like the web app's keys (`web/src/services/stored.ts`), it's
+    never renamed or given a new shape; a key both sides use is declared in
+    both, with the same name and fallback."""
+
+    name: str
+    fallback: T
+
+
+# The newest What's New announcement this profile has been shown.
+SEEN_ANNOUNCEMENT: StoreKey[str | None] = StoreKey("seenAnnouncement", None)
+
+
+def get_value(key: StoreKey[T]) -> T:
+    """One key's value for the open profile, or its fallback."""
+    with open_database() as conn:
+        row = conn.execute(
+            "SELECT value FROM store WHERE profile_name = ? AND key = ?",
+            (utils.get_current_profile_name(), key.name),
+        ).fetchone()
+    return key.fallback if row is None else json.loads(row["value"])
+
+
+def set_value(key: StoreKey[T], value: T) -> None:
+    set_values({key.name: value})
+
 
 def get_store() -> dict[str, Any]:
-    """Everything the web app has stored for the open profile.
-
-    The store belongs to the web app: the add-on keeps each key's JSON value
-    and hands it back in state, and never reads a key or checks a value.
-    Anything the add-on acts on is a typed setting instead."""
+    """Everything stored for the open profile, by the web app or the add-on."""
     with open_database() as conn:
         rows = conn.execute(
             "SELECT key, value FROM store WHERE profile_name = ?",

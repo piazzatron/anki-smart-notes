@@ -55,8 +55,8 @@ class Config:
     # The Tutor link shows in Anki's top bar.
     tutor_in_toolbar: bool
     did_see_tutor_intro: bool
-    # The version the user updated from, which What's New lists changes since.
-    changelog_since: Optional[str]
+    # The What's New entries the user has been shown (news.py). None until the
+    # first start of an add-on that records them.
     auth_token: Optional[str]
     install_id: Optional[str]
     legacy_support: Optional[bool]

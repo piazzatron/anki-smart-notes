@@ -18,7 +18,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 from fixtures import install_fake_anki, use_temp_sqlite
@@ -73,6 +73,16 @@ def test_each_profile_has_its_own_store(monkeypatch: pytest.MonkeyPatch) -> None
 
     open_profile(monkeypatch, "Ana")
     assert store_service.get_store() == {"tipSeen": True}
+
+
+def test_a_typed_key_reads_its_fallback_until_set() -> None:
+    key = store_service.StoreKey[Optional[str]]("seenAnnouncement", None)
+    assert store_service.get_value(key) is None
+
+    store_service.set_value(key, "addon-2-31-0")
+
+    assert store_service.get_value(key) == "addon-2-31-0"
+    assert store_service.get_store() == {"seenAnnouncement": "addon-2-31-0"}
 
 
 def test_a_write_republishes_state(monkeypatch: pytest.MonkeyPatch) -> None:

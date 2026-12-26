@@ -33,13 +33,14 @@ if TYPE_CHECKING:
 _voices: dict[tuple[str, str, str], tuple[str, str]] = {}
 _free_voices: dict[str, Any] = {}
 _windows: dict[str, dict[str, Any]] = {}
+_changelog: list[dict[str, Any]] = []
 
 
 def load_web_catalog(folder: Optional[Path]) -> None:
     """Reads the voice catalogs and window hints from a web build's `catalog`
     folder into memory, and rewrites saved settings that name a retired model or voice. With no
     folder (no build downloaded yet), voices the plan doesn't allow are skipped."""
-    global _voices, _free_voices, _windows
+    global _voices, _free_voices, _windows, _changelog
 
     def read(name: str) -> Any:
         path = folder / name if folder else None
@@ -54,6 +55,7 @@ def load_web_catalog(folder: Optional[Path]) -> None:
     }
     _free_voices = read("free-voices.json") or {}
     _windows = read("windows.json") or {}
+    _changelog = read("changelog.json") or []
 
     retired = read("retired-names.json")
     if retired:
@@ -64,6 +66,12 @@ def window_hints(surface: str) -> Optional[dict[str, Any]]:
     """How the web build wants a surface's own window shaped (`windows.json`:
     size, title, placement), or None for a surface shown inside the main window."""
     return _windows.get(surface)
+
+
+def newest_announcement() -> Optional[str]:
+    """The id of the build's newest published What's New announcement
+    (`changelog.json`, newest first, drafts skipped), if it has one."""
+    return next((entry["id"] for entry in _changelog if not entry.get("draft")), None)
 
 
 def is_voice_allowed(
