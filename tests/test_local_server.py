@@ -19,6 +19,7 @@ You should have received a copy of the GNU General Public License
 along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import asyncio
 import json
 import logging
 import types
@@ -1371,12 +1372,32 @@ async def test_window_load_records_app_requests_until_the_event_stream_opens(
         pass
 
     monkeypatch.setattr(server, "_send_state", no_snapshot)
+    # A file whose response never comes, as when opening it blocks
+    answer_stuck_file = asyncio.Event()
+    serve_file = server._handle_app_file
+
+    async def serve_or_hang(request):
+        if request.match_info["path"] == "assets/stuck.js":
+            await answer_stuck_file.wait()
+        return await serve_file(request)
+
+    monkeypatch.setattr(server, "_handle_app_file", serve_or_hang)
     load = server.watch_window_load()
 
     async with TestClient(TestServer(server._build_app())) as client:
-        await client.get(f"/app?token={server.session_token}")
+        await client.get(f"/app?token={server.session_token}&surface=main")
         await client.get("/app/assets/index.js")
         await client.get("/app/assets/missing.js")
+        stuck = asyncio.create_task(client.get("/app/assets/stuck.js"))
+
+        async def stuck_arrived():
+            while len(load.app_requests) < 4:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(stuck_arrived(), timeout=5)
+        while_stuck = [str(app_request) for app_request in load.app_requests]
+        answer_stuck_file.set()
+        await stuck
         assert not load.connected
 
         events = await client.get(f"/api/events?token={server.session_token}")
@@ -1385,10 +1406,15 @@ async def test_window_load_records_app_requests_until_the_event_stream_opens(
         await client.get("/app/assets/index.js")
 
     assert load.connected
-    assert load.app_requests == [
-        "/app 200",
+    assert while_stuck == [
+        "/app?surface=main 200",
         "/app/assets/index.js 200",
         "/app/assets/missing.js 404",
+        "/app/assets/stuck.js unanswered",
+    ]
+    assert [str(app_request) for app_request in load.app_requests] == [
+        *while_stuck[:3],
+        "/app/assets/stuck.js 404",
     ]
 
 

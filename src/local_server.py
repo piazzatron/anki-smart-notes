@@ -242,10 +242,12 @@ def _report_if_never_loaded(dialog: WebAppDialog, window_load: "WindowLoad") -> 
 
     profile = QWebEngineProfile.defaultProfile()
     logger.error(
-        "Smart Notes window never loaded: %s; WebEngine: %s; app requests: %s",
+        "Smart Notes window never loaded: %s; WebEngine: %s; app requests: %s; "
+        "page: %s",
         " ".join(supportText().split()),
         profile.httpUserAgent() if profile else "unknown",
-        window_load.app_requests or "none",
+        [str(app_request) for app_request in window_load.app_requests] or "none",
+        dialog.load_log() or "nothing",
     )
 
 
@@ -291,12 +293,28 @@ def _run_on_main_sync(fn: Any) -> Any:
 OUT_OF_CREDITS_MESSAGE = "You're out of credits."
 
 
+# Where a request's AppRequest is kept, for the response signal to fill in.
+_APP_REQUEST = "smart_notes_app_request"
+
+
+@dataclass
+class AppRequest:
+    """One `/app` request a loading window made, with its status once the
+    server answers it."""
+
+    path: str
+    status: Optional[int] = None
+
+    def __str__(self) -> str:
+        return f"{self.path} {self.status or 'unanswered'}"
+
+
 @dataclass
 class WindowLoad:
     """What the server saw while one Smart Notes window loaded: each `/app`
-    request with its status, until the page opened its event stream."""
+    request from when it arrived, until the page opened its event stream."""
 
-    app_requests: list[str] = field(default_factory=list)
+    app_requests: list[AppRequest] = field(default_factory=list)
     connected: bool = False
 
 
@@ -412,7 +430,7 @@ class LocalServer:
         self._loop.run_forever()
 
     def _build_app(self) -> web.Application:
-        app = web.Application()
+        app = web.Application(middlewares=[self._note_app_request])
         app.on_response_prepare.append(self._note_app_response)
         app.router.add_post("/auth/callback", self._handle_auth_callback)
         app.router.add_options("/auth/callback", self._handle_auth_preflight)
@@ -542,15 +560,32 @@ class LocalServer:
 
         return str(holders[:10] or "unknown"), ping
 
+    @web.middleware
+    async def _note_app_request(
+        self, request: web.Request, handler: Any
+    ) -> web.StreamResponse:
+        # Recorded as it arrives, so a request the server never answers shows
+        # too. Only the path and the window's surface: the index URL's query
+        # carries the session token.
+        load = self.window_load
+        if not load or load.connected or not request.path.startswith("/app"):
+            return await handler(request)
+        surface = request.query.get("surface")
+        app_request = AppRequest(
+            f"{request.path}?surface={surface}" if surface else request.path
+        )
+        load.app_requests.append(app_request)
+        request[_APP_REQUEST] = app_request
+        return await handler(request)
+
     async def _note_app_response(
         self, request: web.Request, response: web.StreamResponse
     ) -> None:
-        # A response signal, not a middleware: static files settle their
-        # status (404, 304) only as they're sent. Only the path: the index
-        # URL's query carries the session token.
-        load = self.window_load
-        if load and not load.connected and request.path.startswith("/app"):
-            load.app_requests.append(f"{request.path} {response.status}")
+        # A response signal: static files settle their status (404, 304) only
+        # as they're prepared.
+        app_request = request.get(_APP_REQUEST)
+        if app_request:
+            app_request.status = response.status
 
     def _cors_headers(self, origin: str) -> dict[str, str]:
         # Only called once origin is confirmed to be in ALLOWED_ORIGINS.

@@ -762,7 +762,10 @@ def window_load(payload: dict[str, Any]) -> dict[str, Any]:
     load = ensure_local_server_started().window_load
     if load is None:
         raise ValueError("No Smart Notes window has opened")
-    return {"connected": load.connected, "appRequests": load.app_requests}
+    return {
+        "connected": load.connected,
+        "appRequests": [str(app_request) for app_request in load.app_requests],
+    }
 
 
 def reset_web(payload: dict[str, Any]) -> dict[str, Any]:

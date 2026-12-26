@@ -47,6 +47,9 @@ CANVAS_COLOR = "#100f12"
 # and fails at `qt.webChannelTransport`: they have no web channel. Harmless, and
 # not our code, so it isn't reported.
 ANKI_BRIDGE_ERROR = "Uncaught ReferenceError: qt is not defined"
+# How many of a page's first load events and console messages it keeps for the
+# never-loaded report.
+MAX_LOAD_LOG = 20
 
 # Whether the page lets its window close. One with unsaved work prevents the event's
 # default, asks the user itself, and closes the window with `ui.close`.
@@ -117,6 +120,10 @@ class WebAppDialog(QDialog):
         self.asks_before_close = False
         self.close()
 
+    def load_log(self) -> list[str]:
+        """The page's first load events and console messages."""
+        return self._web_view.app_page.load_log
+
 
 class _SmartNotesWebPage(QWebEnginePage):
     """Keep Smart Notes navigation local and send external URLs to the OS."""
@@ -124,6 +131,18 @@ class _SmartNotesWebPage(QWebEnginePage):
     def __init__(self, app_url: QUrl, parent: QWidget) -> None:
         super().__init__(parent)
         self._app_url = app_url
+        self.load_log: list[str] = []
+        self.loadStarted.connect(lambda: self._note("load started"))
+        self.loadFinished.connect(
+            lambda ok: self._note("loaded" if ok else "load failed")
+        )
+        self.renderProcessTerminated.connect(
+            lambda status, code: self._note(f"renderer {status.name} ({code})")
+        )
+
+    def _note(self, entry: str) -> None:
+        if len(self.load_log) < MAX_LOAD_LOG:
+            self.load_log.append(entry)
 
     def acceptNavigationRequest(
         self,
@@ -148,16 +167,16 @@ class _SmartNotesWebPage(QWebEnginePage):
         lineNumber: int,
         sourceID: Optional[str],
     ) -> None:
+        # Only the path: the page URL carries the local session token.
+        source = f"{QUrl(sourceID or '').path()}:{lineNumber}"
+        self._note(f"{level.name}: {message} ({source})")
         # The web UI has no Sentry of its own, so its uncaught errors and
         # console.error calls reach Sentry through the add-on's error logging.
-        # Only the path: the page URL carries the local session token.
         if (
             level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel
             and message != ANKI_BRIDGE_ERROR
         ):
-            logger.error(
-                f"Web UI error: {message} ({QUrl(sourceID or '').path()}:{lineNumber})"
-            )
+            logger.error(f"Web UI error: {message} ({source})")
 
     def _is_app_url(self, url: QUrl) -> bool:
         return (
@@ -176,6 +195,7 @@ class SmartNotesWebView(QWebEngineView):
         page = _SmartNotesWebPage(app_url, self)
         page.setBackgroundColor(QColor(CANVAS_COLOR))
         self.setPage(page)
+        self.app_page = page
         # Media previews and the tutor's read-aloud audio finish after an async
         # provider request, outside the gesture that asked for them. Let them play.
         web_settings = self.settings()

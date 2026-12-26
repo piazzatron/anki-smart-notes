@@ -20,6 +20,7 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 # pyright: reportPrivateUsage=false
 
 import json
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -33,7 +34,7 @@ import src.ui.web_app_dialog as web_app_dialog
 import src.web_app as web_app
 import src.web_catalog as web_catalog
 from src.event_bus import OpenRequested
-from src.local_server import WindowLoad
+from src.local_server import AppRequest, WindowLoad
 
 # What a web build's catalog/windows.json holds: the surfaces with a window of
 # their own. Every other surface is shown inside the main window.
@@ -330,6 +331,28 @@ def test_web_ui_errors_reach_sentry_without_the_session_token(
     assert errors == ["Web UI error: Uncaught TypeError: x (/app:3)"]
 
 
+def test_page_keeps_its_first_load_events_and_console_messages() -> None:
+    page_class = web_app_dialog._SmartNotesWebPage
+    page = cast(Any, SimpleNamespace(load_log=[]))
+    page._note = partial(page_class._note, page)
+    levels = web_app_dialog.QWebEnginePage.JavaScriptConsoleMessageLevel
+    page_url = "http://127.0.0.1:24766/app?token=secret-token"
+
+    page._note("load started")
+    page_class.javaScriptConsoleMessage(
+        page, levels.InfoMessageLevel, "hello", 2, page_url
+    )
+    for _ in range(web_app_dialog.MAX_LOAD_LOG):
+        page._note("loaded")
+
+    assert len(page.load_log) == web_app_dialog.MAX_LOAD_LOG
+    assert page.load_log[:3] == [
+        "load started",
+        "InfoMessageLevel: hello (/app:2)",
+        "loaded",
+    ]
+
+
 @pytest.mark.parametrize(
     ("connected", "still_open", "loading_page", "reported"),
     [
@@ -348,7 +371,10 @@ def test_main_window_that_never_connects_is_reported_once_while_open(
     loading_page: bool,
     reported: bool,
 ) -> None:
-    load = WindowLoad(app_requests=["/app/assets/index.js 200"], connected=connected)
+    load = WindowLoad(
+        app_requests=[AppRequest("/app/assets/index.js", 200)],
+        connected=connected,
+    )
     errors: list[tuple[object, ...]] = []
     monkeypatch.setattr(
         local_server,
@@ -363,6 +389,7 @@ def test_main_window_that_never_connects_is_reported_once_while_open(
     local_server.open_surface()
     (dialog,) = windows.opened
     dialog.isVisible.return_value = still_open
+    dialog.load_log.return_value = ["load started", "loaded"]
     # The timer is the window's child, so it goes when the window is deleted.
     timer = cast(MagicMock, local_server.QTimer)
     timer.assert_called_once_with(dialog)
@@ -371,4 +398,5 @@ def test_main_window_that_never_connects_is_reported_once_while_open(
 
     assert len(errors) == (1 if reported else 0)
     if reported:
-        assert "/app/assets/index.js 200" in str(errors[0])
+        assert "'/app/assets/index.js 200'" in str(errors[0])
+        assert "['load started', 'loaded']" in str(errors[0])
