@@ -252,8 +252,8 @@ def test_migrate_legacy_smart_field_config_backfills_deprecated_image_models(
             """
         ).fetchone()
 
-    assert default_row == ("replicate", "z-image-turbo")
-    assert custom_row == ("replicate", "z-image-turbo")
+    assert default_row == ("auto", "auto-high")
+    assert custom_row == ("auto", "auto-high")
 
 
 def test_migrate_legacy_smart_field_config_imports_global_rows_for_each_matching_profile(

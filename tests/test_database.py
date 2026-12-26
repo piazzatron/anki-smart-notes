@@ -198,7 +198,7 @@ def test_deprecated_default_chat_model_migrates_to_auto(tmp_path: Path) -> None:
     assert row == ("auto", "auto")
 
 
-def test_deprecated_image_models_migrate_to_z_image_turbo(tmp_path: Path) -> None:
+def test_deprecated_image_models_end_on_auto_high(tmp_path: Path) -> None:
     database_path = tmp_path / "smart_notes.sqlite3"
     migrations_path = Path(__file__).parents[1] / "src" / "database" / "db_migrations"
     migrations = read_migrations(str(migrations_path))
@@ -260,8 +260,8 @@ def test_deprecated_image_models_migrate_to_z_image_turbo(tmp_path: Path) -> Non
     finally:
         conn.close()
 
-    assert default_row == ("replicate", "z-image-turbo")
-    assert custom_row == ("replicate", "z-image-turbo")
+    assert default_row == ("auto", "auto-high")
+    assert custom_row == ("auto", "auto-high")
 
 
 @pytest.mark.parametrize(
@@ -274,7 +274,7 @@ def test_deprecated_image_models_migrate_to_z_image_turbo(tmp_path: Path) -> Non
         "flux-dev",
     ],
 )
-def test_retired_image_models_migrate_to_gpt_image_25(
+def test_retired_image_models_end_on_auto_max(
     tmp_path: Path, retired_model: str
 ) -> None:
     database_path = tmp_path / "smart_notes.sqlite3"
@@ -341,15 +341,16 @@ def test_retired_image_models_migrate_to_gpt_image_25(
     finally:
         conn.close()
 
-    assert default_row == ("openai", "gpt-image-2.5-flare-low")
-    assert custom_row == ("openai", "gpt-image-2.5-flare-low")
+    assert default_row == ("auto", "auto-max")
+    assert custom_row == ("auto", "auto-max")
 
 
 def migrate_around(
-    tmp_path: Path, migration_id: str, has_image_fields: bool
+    tmp_path: Path, migration_id: str, fields: "dict[str, tuple[str, str] | None]"
 ) -> sqlite3.Connection:
-    """Migrates a database up to `migration_id`, adds a default-backed and a custom
-    image field if asked, runs the rest, and returns a connection to it."""
+    """Migrates a database up to `migration_id`, adds image fields by ID (each with its
+    provider and model, or None to follow the defaults), runs the rest, and returns a
+    connection to it."""
     database_path = tmp_path / "smart_notes.sqlite3"
     migrations_path = Path(__file__).parents[1] / "src" / "database" / "db_migrations"
     migrations = read_migrations(str(migrations_path))
@@ -361,10 +362,10 @@ def migrate_around(
     with backend.lock():
         backend.apply_migrations(migrations[:index])
 
-    if has_image_fields:
+    if fields:
         conn = sqlite3.connect(database_path)
         try:
-            for field_id, uses_defaults in [("default-backed", 1), ("custom", 0)]:
+            for field_id, custom_model in fields.items():
                 conn.execute(
                     """
                     INSERT INTO smart_fields (
@@ -383,11 +384,10 @@ def migrate_around(
                     )
                     VALUES (?, 'draw {{Front}}', ?, ?, ?, ?)
                     """,
-                    (field_id, uses_defaults)
-                    + (
-                        (None, None, None)
-                        if uses_defaults
-                        else ("openai", "gpt-image-2.5-flare-low", 1)
+                    (
+                        (field_id, 1, None, None, None)
+                        if custom_model is None
+                        else (field_id, 0, *custom_model, 1)
                     ),
                 )
             conn.commit()
@@ -400,11 +400,19 @@ def migrate_around(
     return sqlite3.connect(database_path)
 
 
+IMAGE_FIELDS = {
+    "default-backed": None,
+    "custom": ("openai", "gpt-image-2.5-flare-low"),
+}
+
+
 @pytest.mark.parametrize("has_image_fields", [True, False])
 def test_image_style_migration_keeps_existing_image_users_unstyled(
     tmp_path: Path, has_image_fields: bool
 ) -> None:
-    conn = migrate_around(tmp_path, "0016_image_style", has_image_fields)
+    conn = migrate_around(
+        tmp_path, "0016_image_style", IMAGE_FIELDS if has_image_fields else {}
+    )
     try:
         default_style = conn.execute(
             "SELECT image_style FROM default_image_generation_settings WHERE id = 1"
@@ -427,12 +435,14 @@ def test_image_style_migration_keeps_existing_image_users_unstyled(
 
 @pytest.mark.parametrize(
     ("has_image_fields", "default_model"),
-    [(True, ("openai", "gpt-image-2.5-flare-low")), (False, ("auto", "auto"))],
+    [(True, ("auto", "auto-max")), (False, ("auto", "auto"))],
 )
-def test_image_auto_migration_keeps_existing_image_users_on_their_model(
+def test_image_auto_migrations_keep_the_quality_existing_users_had(
     tmp_path: Path, has_image_fields: bool, default_model: tuple[str, str]
 ) -> None:
-    conn = migrate_around(tmp_path, "0017_image_auto_default", has_image_fields)
+    conn = migrate_around(
+        tmp_path, "0017_image_auto_default", IMAGE_FIELDS if has_image_fields else {}
+    )
     try:
         default_row = conn.execute(
             "SELECT provider, model FROM default_image_generation_settings"
@@ -441,6 +451,43 @@ def test_image_auto_migration_keeps_existing_image_users_on_their_model(
         conn.close()
 
     assert default_row == default_model
+
+
+def test_image_models_move_to_the_auto_level_that_runs_them(tmp_path: Path) -> None:
+    conn = migrate_around(
+        tmp_path,
+        "0017_image_auto_default",
+        {
+            "following": None,
+            "gpt": ("openai", "gpt-image-2.5-flare-low"),
+            "z-image": ("replicate", "z-image-turbo"),
+            "flux": ("runware", "flux-3-image-klein"),
+            "gpt-extras": ("openai", "gpt-image-2.5-sunburst-low"),
+            "nano-banana": ("google", "nano-banana-2-lite"),
+        },
+    )
+    try:
+        defaults = conn.execute(
+            "SELECT provider, model FROM default_image_generation_settings"
+        ).fetchone()
+        fields = {
+            field_id: (provider, model)
+            for field_id, provider, model in conn.execute(
+                "SELECT smart_field_id, provider, model FROM image_smart_field_settings"
+            )
+        }
+    finally:
+        conn.close()
+
+    assert defaults == ("auto", "auto-max")
+    assert fields == {
+        "following": (None, None),
+        "gpt": ("auto", "auto-max"),
+        "z-image": ("auto", "auto-high"),
+        "flux": ("auto", "auto"),
+        "gpt-extras": ("openai", "gpt-image-2.5-sunburst-low"),
+        "nano-banana": ("google", "nano-banana-2-lite"),
+    }
 
 
 def test_profile_scope_migration_allows_same_field_in_different_profiles(
