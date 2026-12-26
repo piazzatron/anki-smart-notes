@@ -18,7 +18,10 @@ along with Smart Notes.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Optional, cast
 
@@ -184,6 +187,51 @@ def test_newest_announcement_skips_drafts(tmp_path: Path) -> None:
 
     load_web_catalog(None)
     assert newest_announcement() is None
+
+
+def test_catalog_with_non_ascii_text_loads_under_an_ascii_locale(
+    tmp_path: Path,
+) -> None:
+    # Anki started without LANG gets an ASCII locale encoding (ANK-860). That
+    # can't be changed inside a running interpreter, so load in a child one.
+    folder = tmp_path / "catalog"
+    folder.mkdir()
+    (folder / "changelog.json").write_text(
+        json.dumps(
+            [{"id": "décembre", "title": "Voix améliorées"}], ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    script = (
+        "import codecs, locale, os, sys\n"
+        "assert codecs.lookup(locale.getpreferredencoding(False)).name == 'ascii'\n"
+        # Anki's import exits unless file names are UTF-8, which macOS always
+        # has whatever the locale; Linux follows the locale.
+        "sys.getfilesystemencoding = lambda: 'utf-8'\n"
+        "os.environ['IS_TEST'] = 'True'\n"
+        "import src.app_state\n"
+        "from pathlib import Path\n"
+        "from src.web_catalog import load_web_catalog, newest_announcement\n"
+        "load_web_catalog(Path(sys.argv[1]))\n"
+        "sys.stdout.buffer.write(newest_announcement().encode('utf-8'))\n"
+    )
+    env = {
+        **os.environ,
+        "LC_ALL": "C",
+        "LANG": "C",
+        "PYTHONUTF8": "0",
+        "PYTHONCOERCECLOCALE": "0",
+    }
+
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(folder)],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        capture_output=True,
+    )
+
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    assert result.stdout.decode("utf-8") == "décembre"
 
 
 @pytest.fixture

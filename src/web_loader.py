@@ -76,7 +76,7 @@ def installed_builds(builds_dir: Path) -> list[Build]:
     for build_json in builds_dir.glob("*/build.json"):
         if not build_json.parent.name.isdigit():
             continue
-        info = json.loads(build_json.read_text())
+        info = json.loads(build_json.read_text(encoding="utf-8"))
         builds.append(Build(info["build"], info["minPlugin"], build_json.parent))
     return builds
 

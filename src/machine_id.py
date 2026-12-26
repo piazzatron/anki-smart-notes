@@ -51,7 +51,7 @@ def _read_machine_id() -> Optional[str]:
 
     for path in LINUX_MACHINE_ID_PATHS:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 machine_id = f.read().strip()
         except OSError:
             continue

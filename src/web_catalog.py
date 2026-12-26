@@ -44,7 +44,11 @@ def load_web_catalog(folder: Optional[Path]) -> None:
 
     def read(name: str) -> Any:
         path = folder / name if folder else None
-        return json.loads(path.read_text()) if path and path.exists() else None
+        return (
+            json.loads(path.read_text(encoding="utf-8"))
+            if path and path.exists()
+            else None
+        )
 
     _voices = {
         (voice["provider"], voice["model"], voice["voiceId"]): (
